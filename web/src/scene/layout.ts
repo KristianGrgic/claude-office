@@ -30,11 +30,15 @@ export const REPORT_SPOT: Cell = { x: 2, z: 3 }
 /** The door is in the back wall (z = 0). */
 export const DOOR: Cell = { x: 9, z: 0 }
 
+/** The front row of desks is always there. The back row appears when a session has more workers. */
+export const FRONT_DESKS = 6
 /** Employees sit behind their desk and face the camera. */
-export const DESKS = [2, 4, 6, 8, 10, 12].map((x) => ({
-  desk: { x, z: 7 } as Cell,
-  seat: { x, z: 6 } as Cell,
-}))
+export const DESKS = [
+  ...[2, 4, 6, 8, 10, 12].map((x) => ({ desk: { x, z: 7 } as Cell, seat: { x, z: 6 } as Cell })),
+  ...[6, 8, 10, 12].map((x) => ({ desk: { x, z: 4 } as Cell, seat: { x, z: 3 } as Cell })),
+]
+/** The order in which desks are given out: every second desk first, so neighbouring name tags do not overlap. */
+export const DESK_ORDER = [0, 2, 4, 1, 3, 5, 6, 8, 7, 9]
 
 /** Places a worker walks to for certain tools. It stands on a `stand` cell and turns to `face` (rotation around y). */
 export type Station = 'books' | 'server' | 'web'

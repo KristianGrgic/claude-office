@@ -38,6 +38,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="container" class="office"></div>
+  <button class="show-all" title="Fit the whole building in view" @click="scene?.showAll()">Show all</button>
 </template>
 
 <style>
@@ -45,6 +46,19 @@ onBeforeUnmount(() => {
 .office { position: fixed; inset: 0; isolation: isolate; }
 .office canvas { display: block; cursor: grab; }
 .labels { position: absolute; inset: 0; pointer-events: none; }
+.show-all {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  font: 600 12px system-ui, sans-serif;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid #3a4050;
+  background: rgba(20, 22, 26, 0.85);
+  color: #e6e6e6;
+  cursor: pointer;
+}
+.show-all:hover { border-color: #6c7cff; }
 .character { display: flex; flex-direction: column; align-items: center; gap: 3px; }
 .bubble {
   position: relative;

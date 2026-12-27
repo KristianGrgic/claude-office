@@ -4,7 +4,7 @@ import { BOSS, newAgent, type SessionState } from '../../../shared/state.ts'
 import { createCharacter } from './character.ts'
 import { createEmployee, type Employee, type Hall } from './employee.ts'
 import type { FurnitureName, Models } from './models.ts'
-import { BOSS_DESK, BOSS_OFFICE, BOSS_SEAT, DESKS, DOOR, GRID_H, GRID_W, STATIONS, cellCenter, type Cell } from './layout.ts'
+import { BOSS_DESK, BOSS_OFFICE, BOSS_SEAT, DESKS, DESK_ORDER, DOOR, FRONT_DESKS, GRID_H, GRID_W, STATIONS, cellCenter, type Cell } from './layout.ts'
 
 /** One office: the room of one session, with its boss and its workers. */
 export interface Room {
@@ -14,6 +14,8 @@ export interface Room {
   sync(session: SessionState | undefined): void
   /** Stores what an agent says to the boss when it is done. Call before the sync that removes it. */
   report(agentId: string, text: string): void
+  /** Sets how solid the left and the back wall are, 0..1. The building fades a wall that hides the room. */
+  fadeWalls(left: number, back: number): void
   tick(time: number, dt: number): void
   dispose(): void
 }
@@ -28,6 +30,11 @@ const Z0 = -GRID_H / 2
 /** onSelect gets the key of a clicked character (an agent id, or BOSS), or null for a click on the room sign. */
 export function createRoom(models: Models | null, hall: Hall, onSelect: (key: string | null) => void): Room {
   const group = new THREE.Group()
+  // The back row of desks is a group of its own, so it can appear and disappear.
+  const backRow = new THREE.Group()
+  backRow.visible = false
+  group.add(backRow)
+  let parent: THREE.Object3D = group
 
   /** Adds a box whose center is at (x, y, z). */
   function box(w: number, h: number, d: number, color: number, x: number, y: number, z: number, glass = false): THREE.Mesh {
@@ -36,7 +43,7 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     mesh.position.set(x, y, z)
     mesh.castShadow = !glass
     mesh.receiveShadow = true
-    group.add(mesh)
+    parent.add(mesh)
     return mesh
   }
 
@@ -46,14 +53,15 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     model.position.set(x, y, z)
     model.rotation.y = turn
     model.scale.set(scale * stretchX, scale, scale)
-    group.add(model)
+    parent.add(model)
   }
 
   // Floor, boss rug, back walls.
   box(GRID_W, 0.2, GRID_H, 0xcfd4dc, 0, -0.1, 0)
   box(BOSS_OFFICE.w, 0.02, BOSS_OFFICE.h, 0x7c8aa5, X0 + BOSS_OFFICE.w / 2, 0.01, Z0 + BOSS_OFFICE.h / 2)
-  box(WALL_T, WALL_H, GRID_H + WALL_T, 0xe9e4da, X0 - WALL_T / 2, WALL_H / 2, -WALL_T / 2)
-  box(GRID_W, WALL_H, WALL_T, 0xe9e4da, 0, WALL_H / 2, Z0 - WALL_T / 2)
+  const leftWall = box(WALL_T, WALL_H, GRID_H + WALL_T, 0xe9e4da, X0 - WALL_T / 2, WALL_H / 2, -WALL_T / 2).material as THREE.Material
+  const backWall = box(GRID_W, WALL_H, WALL_T, 0xe9e4da, 0, WALL_H / 2, Z0 - WALL_T / 2).material as THREE.Material
+  leftWall.transparent = backWall.transparent = true
 
   // Door in the back wall.
   const door = cellCenter(DOOR)
@@ -115,7 +123,11 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     box(0.5, 0.55, 0.08, 0x4a5261, s.x, 0.72, s.z - 0.25)
   }
   desk(BOSS_DESK, BOSS_SEAT, 2.6, 0x6b4a34)
-  for (const d of DESKS) desk(d.desk, d.seat, 1.5, 0xb89a72)
+  DESKS.forEach((d, index) => {
+    parent = index < FRONT_DESKS ? group : backRow
+    desk(d.desk, d.seat, 1.5, 0xb89a72)
+  })
+  parent = group
 
   // A sign at the middle of the front edge with the project name. It is clear of the bubbles and the lounge there.
   const sign = document.createElement('div')
@@ -165,8 +177,7 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
       let employee = employees.get(id)
       if (!employee) {
         const taken = new Set([...employees.values(), ...leaving].map((e) => e.desk))
-        // Every second desk first, so neighbouring name tags do not overlap.
-        const free = [0, 2, 4, 1, 3, 5].find((index) => !taken.has(index))
+        const free = DESK_ORDER.find((index) => !taken.has(index))
         if (free === undefined) continue // more agents than desks: not shown
         employee = createEmployee(free, instant, models, () => onSelect(id), hall)
         group.add(employee.character.group)
@@ -174,12 +185,17 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
       }
       employee.update(agent)
     }
+    backRow.visible = [...employees.values(), ...leaving].some((e) => e.desk >= FRONT_DESKS)
   }
 
   return {
     group,
     sync,
     report: (agentId, text) => reports.set(agentId, text),
+    fadeWalls(left, back) {
+      leftWall.opacity = left
+      backWall.opacity = back
+    },
     tick(time, dt) {
       boss.tick(time, dt)
       globe.rotation.y = time * 0.5

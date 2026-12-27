@@ -15,8 +15,11 @@ export type Phase = 'enter' | 'sit' | 'work' | 'errand' | 'out' | 'coffee' | 're
 export interface Hall {
   /** From the building entrance to the point outside the room's door. */
   fromEntrance: Cell[]
-  /** From the point outside the room's door to a standing spot in the lounge, and the direction to face there. */
-  toCoffee(desk: number): { route: Cell[]; face: number; sit: boolean }
+  /**
+   * Claims a free spot in the lounge. Null = the lounge is full. route goes from the point outside the room's
+   * door to the spot, face is the direction to face there. Call release when the worker leaves the spot.
+   */
+  toCoffee(): { route: Cell[]; face: number; sit: boolean; release(): void } | null
 }
 
 const REPORT_SECONDS = 2.2
@@ -45,8 +48,15 @@ export function createEmployee(
 ): Employee {
   const character = createCharacter(false, models, onClick)
   const seat = DESKS[desk].seat
-  const { route: coffeeRoute, face: coffeeFace, sit: coffeeSit } = hall.toCoffee(desk)
-  const coffeeBack = [...coffeeRoute].reverse().slice(1)
+  // The lounge spot of the current break, and the way back from it.
+  let coffee: ReturnType<Hall['toCoffee']> = null
+  const leaveCoffee = () => {
+    const back = [...coffee!.route].reverse().slice(1)
+    coffee!.release()
+    coffee = null
+    character.shortTag(false)
+    return back
+  }
   let phase: Phase = 'sit'
   let place: Place = 'desk'
   let last: AgentState | undefined
@@ -89,25 +99,34 @@ export function createEmployee(
   /** Walks to a place. The worker stays there until a tool needs another place. */
   function go(target: Place) {
     const from = place
-    place = target
-    character.act(null)
     if (target === 'coffee') {
+      coffee = hall.toCoffee()
+      if (!coffee) return // the lounge is full: no break
+      const { route, face, sit } = coffee
+      place = target
+      character.act(null)
       phase = 'out'
-      character.walk([...findPath(currentCell(), DOOR), ...coffeeRoute], () => {
+      character.walk([...findPath(currentCell(), DOOR), ...route], () => {
         phase = 'coffee'
-        character.say('') // no bubble in the lounge, so the labels there overlap less
-        if (coffeeSit) {
-          character.sitAt(coffeeRoute[coffeeRoute.length - 1], coffeeFace)
+        // No bubble and a short name tag in the lounge, so the labels there overlap less.
+        character.say('')
+        character.shortTag(true)
+        if (sit) {
+          character.sitAt(route[route.length - 1], face)
         } else {
-          character.group.rotation.y = coffeeFace
+          character.group.rotation.y = face
           character.act('holding-right')
         }
         if (!runPending()) decide(false)
       })
-    } else if (from === 'coffee') {
+      return
+    }
+    place = target
+    character.act(null)
+    if (from === 'coffee') {
       phase = 'out'
       character.say(null)
-      character.walk([...coffeeBack, DOOR], () => {
+      character.walk([...leaveCoffee(), DOOR], () => {
         phase = 'errand'
         if (runPending()) return
         walkInside(target)
@@ -144,7 +163,7 @@ export function createEmployee(
       pending = () => finish(report, onGone)
       return
     }
-    const way = phase === 'coffee' ? [...coffeeBack, DOOR, ...findPath(DOOR, REPORT_SPOT)] : findPath(currentCell(), REPORT_SPOT)
+    const way = phase === 'coffee' ? [...leaveCoffee(), DOOR, ...findPath(DOOR, REPORT_SPOT)] : findPath(currentCell(), REPORT_SPOT)
     phase = 'report'
     character.act(null)
     character.say('')
@@ -176,6 +195,7 @@ export function createEmployee(
     dispose() {
       clearTimeout(reportTimer)
       clearTimeout(breakTimer)
+      coffee?.release()
       character.dispose()
     },
   }

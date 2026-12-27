@@ -28,6 +28,8 @@ export interface Character {
   update(agent: AgentState): void
   /** Shows fixed bubble text until called with null. */
   say(text: string | null): void
+  /** A short name tag shows the role only, without the model. */
+  shortTag(on: boolean): void
   /** Sits on the chair at a cell. With sofaFace: sits relaxed on a sofa seat and faces that direction. */
   sitAt(cell: Cell, sofaFace?: number): void
   standAt(cell: Cell): void
@@ -149,6 +151,9 @@ export function createCharacter(isBoss: boolean, models: Models | null, onClick:
   let onSofa = false
   let standClip: string | null = null
   let stateText = ''
+  let tagName = ''
+  let tagModel = ''
+  let short = false
   let fixedText: string | null = null
   let path: { x: number; z: number }[] = []
   let onArrive: (() => void) | undefined
@@ -173,6 +178,10 @@ export function createCharacter(isBoss: boolean, models: Models | null, onClick:
   }
   showBubble()
 
+  function showTag() {
+    tag.textContent = tagName + (tagModel && !short ? ` · ${tagModel}` : '')
+  }
+
   function placeAt(cell: Cell) {
     const p = cellCenter(cell)
     group.position.set(p.x, 0, p.z)
@@ -184,7 +193,9 @@ export function createCharacter(isBoss: boolean, models: Models | null, onClick:
     update(agent) {
       const name = isBoss ? 'Boss' : (agent.role ?? agent.agentType ?? 'Agent')
       tag.className = `tag ${agent.status}`
-      tag.textContent = (agent.status === 'waiting' ? '! ' : '') + name + (agent.model ? ` · ${agent.model}` : '')
+      tagName = (agent.status === 'waiting' ? '! ' : '') + name
+      tagModel = agent.model ?? ''
+      showTag()
       working = agent.status === 'working'
       waiting = agent.status === 'waiting'
       if (!isBoss) setLook(ROLES[agent.role ?? ''] ?? DEFAULT)
@@ -194,6 +205,10 @@ export function createCharacter(isBoss: boolean, models: Models | null, onClick:
     say(text) {
       fixedText = text
       showBubble()
+    },
+    shortTag(on) {
+      short = on
+      showTag()
     },
     sitAt(cell, sofaFace) {
       placeAt(cell)

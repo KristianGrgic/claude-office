@@ -13,6 +13,8 @@ export interface OfficeScene {
   sync(state: OfficeState): void
   /** Moves the camera to the room of a session. Null = the first room. */
   focus(sessionId: string | null): void
+  /** Moves and zooms the camera so the whole building is in view. */
+  showAll(): void
   /** Stores what an agent says to the boss when it is done. Call before the sync that removes it. */
   report(sessionId: string, agentId: string, text: string): void
   dispose(): void
@@ -75,6 +77,9 @@ const COFFEE_SPOTS = [
   })),
 ]
 
+/** The lounge spots that are in use. All rooms share this list, so no two workers get the same spot. */
+const takenSpots = new Set<number>()
+
 /** The hallway routes for the room in a slot, as cells of that room's grid. */
 function hallFor(slot: number): Hall {
   const room = slotPosition(slot)
@@ -84,9 +89,17 @@ function hallFor(slot: number): Hall {
   const lane = { x: LANE_X, z: walkZ(row) }
   return {
     fromEntrance: [ENTRANCE, { x: LANE_X, z: walkZ(0) }, lane, outsideDoor].map(local),
-    toCoffee(desk) {
-      const spot = COFFEE_SPOTS[(slot * 3 + desk) % COFFEE_SPOTS.length]
-      return { route: [outsideDoor, lane, ...spot.via, spot].map(local), face: spot.face, sit: spot.sit }
+    toCoffee() {
+      const index = COFFEE_SPOTS.findIndex((_, i) => !takenSpots.has(i))
+      if (index < 0) return null
+      takenSpots.add(index)
+      const spot = COFFEE_SPOTS[index]
+      return {
+        route: [outsideDoor, lane, ...spot.via, spot].map(local),
+        face: spot.face,
+        sit: spot.sit,
+        release: () => takenSpots.delete(index),
+      }
     },
   }
 }
@@ -96,6 +109,8 @@ const EMPTY = ''
 
 const CAMERA_OFFSET = new THREE.Vector3(60, 60, 60) // the isometric direction
 const SUN_OFFSET = new THREE.Vector3(12, 28, 20)
+/** How solid a wall is when it stands between the camera and the rooms. */
+const WALL_FADED = 0.12
 
 /** onSelect gets the session of the clicked room, and the clicked character's key or null for the room sign. */
 export async function createOfficeScene(
@@ -156,6 +171,11 @@ export async function createOfficeScene(
   const floor = slab(0x8f96a3)
   const outerLeft = slab(0xe9e4da)
   const outerBack = slab(0xe9e4da)
+  outerLeft.material.transparent = outerBack.material.transparent = true
+  // How solid the left walls and the back walls are now. They fade when the camera looks from their side.
+  const solid = { left: 1, back: 1 }
+  /** The building's outline on the floor, for the show all view. */
+  const bounds = new THREE.Box3()
 
   // The entrance door, and the lounge with its coffee bar.
   const fixture = (w: number, h: number, d: number, color: number, x: number, y: number, z: number) => {
@@ -203,6 +223,8 @@ export async function createOfficeScene(
     outerLeft.position.set(minX + WALL_T / 2, WALL_H / 2, midZ)
     outerBack.scale.set(maxX - minX, WALL_H, WALL_T)
     outerBack.position.set(midX, WALL_H / 2, minZ - WALL_T / 2)
+    bounds.min.set(minX, 0, minZ)
+    bounds.max.set(maxX, WALL_H, maxZ)
   }
 
   function addRoom(key: string) {
@@ -248,11 +270,32 @@ export async function createOfficeScene(
 
   // The camera glides to the focused room. A drag by the user cancels the glide.
   let goal: THREE.Vector3 | undefined
-  controls.addEventListener('start', () => (goal = undefined))
+  let zoomGoal: number | undefined
+  controls.addEventListener('start', () => (goal = zoomGoal = undefined))
+
+  function showAll() {
+    goal = bounds.getCenter(new THREE.Vector3()).setY(0.5)
+    // The zoom at which every corner of the building is inside the view, with a margin.
+    const view = camera.matrixWorldInverse.clone().setPosition(0, 0, 0)
+    let halfW = 0
+    let halfH = 0
+    for (const x of [bounds.min.x, bounds.max.x]) {
+      for (const y of [bounds.min.y, bounds.max.y]) {
+        for (const z of [bounds.min.z, bounds.max.z]) {
+          const corner = new THREE.Vector3(x, y, z).sub(goal).applyMatrix4(view)
+          halfW = Math.max(halfW, Math.abs(corner.x))
+          halfH = Math.max(halfH, Math.abs(corner.y))
+        }
+      }
+    }
+    zoomGoal = THREE.MathUtils.clamp(0.85 * Math.min(camera.right / halfW, camera.top / halfH), controls.minZoom, controls.maxZoom)
+  }
 
   function focus(sessionId: string | null) {
     const entry = rooms.get(sessionId ?? EMPTY) ?? [...rooms.values()][0]
-    if (entry) goal = slotPosition(entry.slot).setY(0.5)
+    if (!entry) return
+    goal = slotPosition(entry.slot).setY(0.5)
+    if (camera.zoom < 1) zoomGoal = 1 // from an overview, zoom in to the room
   }
 
   function resize() {
@@ -299,7 +342,20 @@ export async function createOfficeScene(
       controls.target.add(step)
       camera.position.add(step)
     }
+    if (zoomGoal) {
+      camera.zoom += (zoomGoal - camera.zoom) * Math.min(1, dt * 6)
+      if (Math.abs(zoomGoal - camera.zoom) < 0.001) zoomGoal = undefined
+      camera.updateProjectionMatrix()
+    }
     controls.update()
+
+    // A wall fades when the camera looks at the rooms from behind it.
+    const ease = Math.min(1, dt * 8)
+    solid.left += ((camera.position.x < controls.target.x ? WALL_FADED : 1) - solid.left) * ease
+    solid.back += ((camera.position.z < controls.target.z ? WALL_FADED : 1) - solid.back) * ease
+    outerLeft.material.opacity = solid.left
+    outerBack.material.opacity = solid.back
+    for (const { room } of rooms.values()) room.fadeWalls(solid.left, solid.back)
     sun.position.copy(controls.target).add(SUN_OFFSET)
     sun.target.position.copy(controls.target)
 
@@ -311,6 +367,7 @@ export async function createOfficeScene(
   return {
     sync,
     focus,
+    showAll,
     report: (sessionId, agentId, text) => rooms.get(sessionId)?.room.report(agentId, text),
     dispose() {
       renderer.setAnimationLoop(null)
