@@ -86,6 +86,12 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .tag.idle { color: #8a8f99; }
+.tag .model { margin-left: 6px; padding: 0 5px; border-radius: 6px; background: #8a93a3; color: #14161a; }
+.tag .model.dot { display: inline-block; width: 8px; height: 8px; padding: 0; border-radius: 50%; }
+.tag .model.fable { background: #b98cff; }
+.tag .model.opus { background: #f0a04a; }
+.tag .model.sonnet { background: #5aa9e6; }
+.tag .model.haiku { background: #6cc070; }
 .sign {
   font: 700 13px system-ui, sans-serif;
   padding: 4px 12px;

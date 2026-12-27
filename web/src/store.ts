@@ -1,6 +1,6 @@
 import { reactive, ref } from 'vue'
 import { SERVER_PORT, type OfficeEvent, type ServerMessage } from '../../shared/events.ts'
-import { applyEvent, type OfficeState } from '../../shared/state.ts'
+import { applyEvent, applyUsage, type OfficeState } from '../../shared/state.ts'
 
 export const office = reactive<OfficeState>({})
 export const connected = ref(false)
@@ -32,6 +32,8 @@ function connect() {
     if (data.type === 'snapshot') {
       for (const key of Object.keys(office)) delete office[key]
       Object.assign(office, data.state)
+    } else if (data.type === 'usage') {
+      applyUsage(office, data.sessionId, data.key, data.usage)
     } else {
       applyEvent(office, data.event)
       listeners.forEach((listener) => listener(data.event))

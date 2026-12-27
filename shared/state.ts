@@ -43,6 +43,12 @@ export const HISTORY_MAX = 25
 export const FILES_MAX = 20
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 
+/** Token counts. input = new input tokens plus tokens written to the cache, without tokens read from the cache. */
+export interface Usage {
+  input: number
+  output: number
+}
+
 export interface SessionState {
   sessionId: string
   project: string | null
@@ -50,6 +56,8 @@ export interface SessionState {
   agents: Record<string, AgentState>
   /** How many tool calls failed in the session, including those of agents that have left. */
   errors: number
+  /** Token counts per agent key. An entry stays when its agent leaves, so the session total stays complete. */
+  usage: Record<string, Usage>
 }
 
 export type OfficeState = Record<string, SessionState>
@@ -73,13 +81,19 @@ export function newAgent(agentId: string | null, ts: number): AgentState {
   }
 }
 
+/** Stores the token counts of an agent. Mutates state in place, like applyEvent. */
+export function applyUsage(state: OfficeState, sessionId: string, key: string, usage: Usage): void {
+  const session = state[sessionId]
+  if (session) session.usage[key] = usage
+}
+
 /** Mutates state in place. Used by the server (snapshot) and the browser (live). */
 export function applyEvent(state: OfficeState, e: OfficeEvent): void {
   if (e.kind === 'session_end') {
     delete state[e.sessionId]
     return
   }
-  const session = (state[e.sessionId] ??= { sessionId: e.sessionId, project: null, agents: {}, errors: 0 })
+  const session = (state[e.sessionId] ??= { sessionId: e.sessionId, project: null, agents: {}, errors: 0, usage: {} })
   session.project = e.project ?? session.project
   session.agents[BOSS] ??= newAgent(null, e.ts)
 

@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 import type { AgentState } from '../../../shared/state.ts'
+import { modelFamily } from '../format.ts'
 import { cellCenter, type Cell } from './layout.ts'
 import type { CharacterName, Models } from './models.ts'
 
@@ -184,7 +185,13 @@ export function createCharacter(isBoss: boolean, models: Models | null, onClick:
   showBubble()
 
   function showTag() {
-    tag.textContent = tagName + (tagModel && !short ? ` · ${tagModel}` : '')
+    tag.textContent = tagName
+    if (!tagModel) return
+    // The model is a coloured chip, so the costly models stand out. A short tag keeps only a dot.
+    const chip = document.createElement('span')
+    chip.className = `model ${modelFamily(tagModel)}${short ? ' dot' : ''}`
+    chip.textContent = short ? '' : tagModel
+    tag.append(chip)
   }
 
   function placeAt(cell: Cell) {

@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { formatTokens } from '../format.ts'
 import { office, selectedAgent, selectedId } from '../store.ts'
 
 const agent = computed(() =>
   selectedId.value && selectedAgent.value ? office[selectedId.value]?.agents[selectedAgent.value] : undefined,
+)
+const usage = computed(() =>
+  selectedId.value && selectedAgent.value ? office[selectedId.value]?.usage[selectedAgent.value] : undefined,
 )
 
 // A clock for "working for" and "ago", refreshed every second.
@@ -32,6 +36,12 @@ const shortTool = (tool: string) => tool.split('__').pop()
       <p>{{ agent.task || 'No task recorded' }}</p>
       <h3>{{ agent.agentId ? 'In the office for' : 'Current turn' }}</h3>
       <p>{{ duration(agent.startedAt) }}</p>
+      <template v-if="usage">
+        <h3>Tokens</h3>
+        <p title="Input counts new tokens and tokens written to the cache, not tokens read from the cache">
+          {{ formatTokens(usage.input) }} in · {{ formatTokens(usage.output) }} out
+        </p>
+      </template>
       <template v-if="agent.errors">
         <h3>Failed tool calls</h3>
         <p class="failed">{{ agent.errors }}</p>

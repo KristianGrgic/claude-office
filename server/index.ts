@@ -1,14 +1,20 @@
 import { createServer } from 'node:http'
 import { WebSocketServer } from 'ws'
 import { SERVER_PORT, type ServerMessage } from '../shared/events.ts'
-import { applyEvent, type OfficeState } from '../shared/state.ts'
+import { BOSS, applyEvent, applyUsage, type OfficeState } from '../shared/state.ts'
 import { createNormalizer } from './normalize.ts'
+import { createUsageReader } from './usage.ts'
 
 const HOST = '127.0.0.1'
 const MAX_BODY = 10 * 1024 * 1024 // tool responses can be large; we keep only a summary
 
 const normalize = createNormalizer()
 const state: OfficeState = {}
+const trackUsage = createUsageReader((sessionId, agentId, usage) => {
+  const key = agentId ?? BOSS
+  applyUsage(state, sessionId, key, usage)
+  broadcast({ type: 'usage', sessionId, key, usage })
+})
 
 /** Other websites must not read events or post fake ones through the user's browser. */
 function isLocalOrigin(origin: string | undefined): boolean {
@@ -55,6 +61,7 @@ const server = createServer((req, res) => {
       applyEvent(state, event)
       broadcast({ type: 'event', event })
     }
+    trackUsage(raw as Record<string, unknown>)
   })
 })
 

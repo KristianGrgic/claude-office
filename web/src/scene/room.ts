@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 import { BOSS, newAgent, type SessionState } from '../../../shared/state.ts'
+import { formatTokens, totalTokens } from '../format.ts'
 import { createCharacter } from './character.ts'
 import { createEmployee, type Employee, type Hall } from './employee.ts'
 import type { FurnitureName, Models } from './models.ts'
@@ -129,6 +130,55 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
   })
   parent = group
 
+  // A screen on the left wall: the tokens and the run time of everyone in the room.
+  const BOARD_W = 4
+  const BOARD_H = 1.9
+  const canvas = document.createElement('canvas')
+  canvas.width = 640
+  canvas.height = 304
+  const boardTexture = new THREE.CanvasTexture(canvas)
+  boardTexture.colorSpace = THREE.SRGBColorSpace
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(BOARD_W, BOARD_H), new THREE.MeshBasicMaterial({ map: boardTexture }))
+  board.position.set(X0 + 0.01, 1.2, Z0 + 6.1)
+  board.rotation.y = Math.PI / 2 // face into the room
+  group.add(board)
+  let shown: SessionState | undefined
+  let boardTime = 0
+
+  function drawBoard() {
+    const ctx = canvas.getContext('2d')!
+    const { width: w, height: h } = canvas
+    ctx.fillStyle = '#14161a'
+    ctx.fillRect(0, 0, w, h)
+    ctx.textBaseline = 'middle'
+    const row = (y: number, name: string, tokens: string, time: string, color: string, size: number) => {
+      ctx.fillStyle = color
+      ctx.font = `600 ${size}px system-ui, sans-serif`
+      ctx.textAlign = 'left'
+      ctx.fillText(name, 20, y, w * 0.5)
+      ctx.textAlign = 'right'
+      ctx.fillText(tokens, w * 0.74, y)
+      ctx.fillText(time, w - 20, y)
+    }
+    row(26, shown ? 'WHO' : 'NO SESSION', shown ? 'TOKENS' : '', shown ? 'TIME' : '', '#8a8f99', 22)
+    if (shown) {
+      const minutes = (from: number) => `${Math.max(0, Math.round((Date.now() - from) / 60_000))}m`
+      const agents = Object.entries(shown.agents)
+      // The rows shrink when there are many workers. The last row is the session total, with workers that left.
+      const step = Math.min(46, (h - 52 - 56) / agents.length)
+      agents.forEach(([key, agent], index) => {
+        const name = key === BOSS ? 'Boss' : (agent.role ?? agent.agentType ?? 'Agent')
+        const usage = shown!.usage[key]
+        row(52 + step * (index + 0.5), name, usage ? formatTokens(totalTokens(usage)) : '–', minutes(agent.startedAt), '#e6e6e6', step * 0.72)
+      })
+      const total = Object.values(shown.usage).reduce((sum, usage) => sum + totalTokens(usage), 0)
+      ctx.fillStyle = '#3a404c'
+      ctx.fillRect(20, h - 56, w - 40, 2)
+      row(h - 27, 'Session total', formatTokens(total), '', '#8c9aff', 34)
+    }
+    boardTexture.needsUpdate = true
+  }
+
   // A sign at the middle of the front edge with the project name. It is clear of the bubbles and the lounge there.
   const sign = document.createElement('div')
   sign.addEventListener('click', () => onSelect(null))
@@ -153,6 +203,8 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
 
   function sync(session: SessionState | undefined) {
     const agents = session?.agents ?? {}
+    shown = session
+    drawBoard()
     // Agents that are already there when the room appears are seated without a walk-in.
     const instant = first
     first = false
@@ -198,6 +250,11 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
       backWall.opacity = back
     },
     tick(time, dt) {
+      // The run times on the board go on while nothing else changes.
+      if (time - boardTime > 10) {
+        boardTime = time
+        drawBoard()
+      }
       boss.tick(time, dt)
       globe.rotation.y = time * 0.5
       rackLights.forEach((light, row) => (light.visible = Math.sin(time * 3 + row * 1.7) > -0.3))
@@ -207,6 +264,7 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
       for (const employee of [...employees.values(), ...leaving]) employee.dispose()
       boss.dispose()
       sign.remove()
+      boardTexture.dispose()
       group.traverse((object) => {
         if (object instanceof THREE.Mesh) {
           object.geometry.dispose()

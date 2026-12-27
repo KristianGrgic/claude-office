@@ -37,3 +37,4 @@ export interface OfficeEvent {
 export type ServerMessage =
   | { type: 'snapshot'; state: import('./state.ts').OfficeState }
   | { type: 'event'; event: OfficeEvent }
+  | { type: 'usage'; sessionId: string; key: string; usage: import('./state.ts').Usage }
