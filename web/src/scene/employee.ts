@@ -1,4 +1,5 @@
 import type { AgentState } from '../../../shared/state.ts'
+import { now } from '../clock.ts'
 import { createCharacter, type Character } from './character.ts'
 import type { Models } from './models.ts'
 import { DESKS, DOOR, REPORT_SPOT, STATIONS, placeFor, worldToCell, type Cell, type Station } from './layout.ts'
@@ -164,7 +165,7 @@ export function createEmployee(
     character.update(agent)
     clearTimeout(breakTimer)
     if (agent.status === 'working' && !agent.tool) {
-      breakTimer = setTimeout(() => decide(true), Math.max(0, agent.ts + BREAK_AFTER_MS - Date.now()))
+      breakTimer = setTimeout(() => decide(true), Math.max(0, agent.ts + BREAK_AFTER_MS - now()))
     }
     decide(false)
   }

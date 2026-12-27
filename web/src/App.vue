@@ -3,7 +3,8 @@ import { BOSS, type SessionState } from '../../shared/state.ts'
 import { alertsOn, toggleAlerts } from './alerts.ts'
 import AgentPanel from './components/AgentPanel.vue'
 import OfficeScene from './components/OfficeScene.vue'
-import { connected, office, selectedAgent, selectedId } from './store.ts'
+import Timeline from './components/Timeline.vue'
+import { closeReplay, connected, office, openReplay, replay, selectedAgent, selectedId } from './store.ts'
 
 const workers = (session: SessionState) => Object.keys(session.agents).length - 1
 const isWaiting = (session: SessionState) => Object.values(session.agents).some((a) => a.status === 'waiting')
@@ -16,6 +17,9 @@ const isIdle = (session: SessionState) => workers(session) === 0 && session.agen
     <span>Claude Office <small :class="{ on: connected }">{{ connected ? 'connected' : 'server offline' }}</small></span>
     <button class="bell" :class="{ on: alertsOn }" title="Sound and notification when a session waits for you" @click="toggleAlerts">
       {{ alertsOn ? 'Alerts on' : 'Alerts off' }}
+    </button>
+    <button class="bell" :class="{ past: replay.on }" title="Look back at the last hour" @click="replay.on ? closeReplay() : openReplay()">
+      {{ replay.on ? 'Showing the past' : 'Timeline' }}
     </button>
     <nav>
       <small v-if="!Object.keys(office).length" class="empty">No active sessions. Run npm run replay.</small>
@@ -32,6 +36,7 @@ const isIdle = (session: SessionState) => workers(session) === 0 && session.agen
     </nav>
   </header>
   <AgentPanel />
+  <Timeline />
 </template>
 
 <style>
@@ -42,6 +47,7 @@ header small.on { color: #6cc070; }
 header small.empty { color: #8a8f99; margin-left: 0; }
 .bell { margin-left: 12px; font: 600 11px system-ui, sans-serif; padding: 3px 9px; border-radius: 10px; border: 1px solid #3a404c; background: #23272f; color: #8a8f99; cursor: pointer; }
 .bell.on { color: #6cc070; border-color: #6cc070; }
+.bell.past { color: #f0c040; border-color: #f0c040; }
 nav { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 nav button {
   font: 600 12px system-ui, sans-serif;

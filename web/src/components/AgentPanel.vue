@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { now } from '../clock.ts'
 import { formatTokens } from '../format.ts'
 import { office, selectedAgent, selectedId } from '../store.ts'
 
@@ -11,12 +12,12 @@ const usage = computed(() =>
 )
 
 // A clock for "working for" and "ago", refreshed every second.
-const now = ref(Date.now())
-const clock = setInterval(() => (now.value = Date.now()), 1000)
+const time = ref(now())
+const clock = setInterval(() => (time.value = now()), 1000)
 onBeforeUnmount(() => clearInterval(clock))
 
 function duration(from: number): string {
-  const seconds = Math.max(0, Math.round((now.value - from) / 1000))
+  const seconds = Math.max(0, Math.round((time.value - from) / 1000))
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
 }
 const shortTool = (tool: string) => tool.split('__').pop()

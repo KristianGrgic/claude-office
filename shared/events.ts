@@ -36,5 +36,13 @@ export interface OfficeEvent {
 
 export type ServerMessage =
   | { type: 'snapshot'; state: import('./state.ts').OfficeState }
-  | { type: 'event'; event: OfficeEvent }
-  | { type: 'usage'; sessionId: string; key: string; usage: import('./state.ts').Usage }
+  | Logged
+  | { type: 'history'; base: import('./state.ts').OfficeState; log: Logged[] }
+
+/** A message that changes the state. The server keeps these for the timeline. ts = when it happened. */
+export type Logged =
+  | { type: 'event'; event: OfficeEvent; ts: number }
+  | { type: 'usage'; sessionId: string; key: string; usage: import('./state.ts').Usage; ts: number }
+
+/** What the page asks the server for over the socket. */
+export type ClientRequest = 'history' | 'snapshot'

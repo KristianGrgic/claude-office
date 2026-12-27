@@ -1,7 +1,8 @@
 import { createServer } from 'node:http'
 import { WebSocketServer } from 'ws'
-import { SERVER_PORT, type ServerMessage } from '../shared/events.ts'
-import { BOSS, applyEvent, applyUsage, type OfficeState } from '../shared/state.ts'
+import { SERVER_PORT, type Logged, type ServerMessage } from '../shared/events.ts'
+import { BOSS, applyMessage, type OfficeState } from '../shared/state.ts'
+import { createHistory } from './history.ts'
 import { createNormalizer } from './normalize.ts'
 import { createUsageReader } from './usage.ts'
 
@@ -10,10 +11,19 @@ const MAX_BODY = 10 * 1024 * 1024 // tool responses can be large; we keep only a
 
 const normalize = createNormalizer()
 const state: OfficeState = {}
+/** The timeline can go back this far. Older events are kept only as their result. */
+const HISTORY_MS = 60 * 60 * 1000
+const history = createHistory(HISTORY_MS)
+
+/** Applies a change, keeps it for the timeline and sends it to the pages. */
+function publish(message: Logged) {
+  applyMessage(state, message)
+  history.add(message)
+  broadcast(message)
+}
+
 const trackUsage = createUsageReader((sessionId, agentId, usage) => {
-  const key = agentId ?? BOSS
-  applyUsage(state, sessionId, key, usage)
-  broadcast({ type: 'usage', sessionId, key, usage })
+  publish({ type: 'usage', sessionId, key: agentId ?? BOSS, usage, ts: Date.now() })
 })
 
 /** Other websites must not read events or post fake ones through the user's browser. */
@@ -57,10 +67,7 @@ const server = createServer((req, res) => {
     }
     res.writeHead(204).end()
     if (!raw || typeof raw !== 'object') return
-    for (const event of normalize(raw as Record<string, unknown>)) {
-      applyEvent(state, event)
-      broadcast({ type: 'event', event })
-    }
+    for (const event of normalize(raw as Record<string, unknown>)) publish({ type: 'event', event, ts: event.ts })
     trackUsage(raw as Record<string, unknown>)
   })
 })
@@ -79,7 +86,14 @@ function broadcast(message: ServerMessage) {
 }
 
 wss.on('connection', (socket) => {
-  socket.send(JSON.stringify({ type: 'snapshot', state } satisfies ServerMessage))
+  const send = (message: ServerMessage) => socket.send(JSON.stringify(message))
+  send({ type: 'snapshot', state })
+  // The page asks for the history when the user opens the timeline, and for a snapshot when they close it.
+  socket.on('message', (data) => {
+    const request = data.toString()
+    if (request === 'history') send({ type: 'history', ...history.get(Date.now()) })
+    else if (request === 'snapshot') send({ type: 'snapshot', state })
+  })
 })
 
 server.listen(SERVER_PORT, HOST, () => {

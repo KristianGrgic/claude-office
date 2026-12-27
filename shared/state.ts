@@ -1,4 +1,4 @@
-import type { OfficeEvent } from './events.ts'
+import type { Logged, OfficeEvent } from './events.ts'
 
 export const BOSS = 'boss'
 
@@ -79,6 +79,12 @@ export function newAgent(agentId: string | null, ts: number): AgentState {
     files: [],
     errors: 0,
   }
+}
+
+/** Applies a state-changing message. Mutates state in place. */
+export function applyMessage(state: OfficeState, message: Logged): void {
+  if (message.type === 'event') applyEvent(state, message.event)
+  else applyUsage(state, message.sessionId, message.key, message.usage)
 }
 
 /** Stores the token counts of an agent. Mutates state in place, like applyEvent. */

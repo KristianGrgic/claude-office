@@ -13,6 +13,8 @@ export interface OfficeScene {
   sync(state: OfficeState): void
   /** Moves the camera to the room of a session. Null = the first room. */
   focus(sessionId: string | null): void
+  /** Removes all rooms. The next sync builds them again with everyone already in place. */
+  reset(): void
   /** Moves and zooms the camera so the whole building is in view. */
   showAll(): void
   /** Stores what an agent says to the boss when it is done. Call before the sync that removes it. */
@@ -395,6 +397,7 @@ export async function createOfficeScene(
   return {
     sync,
     focus,
+    reset: () => [...rooms.keys()].forEach(removeRoom),
     showAll,
     report: (sessionId, agentId, text) => rooms.get(sessionId)?.room.report(agentId, text),
     dispose() {

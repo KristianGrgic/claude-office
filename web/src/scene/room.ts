@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 import { BOSS, newAgent, type SessionState } from '../../../shared/state.ts'
+import { now } from '../clock.ts'
 import { formatTokens, totalTokens } from '../format.ts'
 import { createBoss } from './boss.ts'
 import { createEmployee, type Employee, type Hall } from './employee.ts'
@@ -186,7 +187,7 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     }
     row(26, shown ? 'WHO' : 'NO SESSION', shown ? 'TOKENS' : '', shown ? 'TIME' : '', '#8a8f99', 22)
     if (shown) {
-      const minutes = (from: number) => `${Math.max(0, Math.round((Date.now() - from) / 60_000))}m`
+      const minutes = (from: number) => `${Math.max(0, Math.round((now() - from) / 60_000))}m`
       const agents = Object.entries(shown.agents)
       // The rows shrink when there are many workers. The last row is the session total, with workers that left.
       const step = Math.min(46, (h - 52 - 56) / agents.length)

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { createOfficeScene, type OfficeScene } from '../scene/office.ts'
-import { office, onOfficeEvent, selectedAgent, selectedId } from '../store.ts'
+import { jumps, office, onOfficeEvent, selectedAgent, selectedId } from '../store.ts'
 
 const container = ref<HTMLElement>()
 let scene: OfficeScene | undefined
@@ -24,6 +24,8 @@ onMounted(async () => {
   scene = created
   // Every session has its own room. The selected session is the one the camera goes to.
   stopWatches.push(
+    // A jump in time: rebuild the rooms before the new state arrives, so nobody walks to catch up.
+    watch(jumps, () => scene?.reset(), { flush: 'sync' }),
     watch(office, () => scene?.sync(office), { deep: true, immediate: true }),
     watch(selectedId, (id) => scene?.focus(id), { immediate: true, flush: 'post' }),
   )
