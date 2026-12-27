@@ -1,0 +1,201 @@
+import * as THREE from 'three'
+import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
+import { BOSS, newAgent, type SessionState } from '../../../shared/state.ts'
+import { createCharacter } from './character.ts'
+import { createEmployee, type Employee, type Hall } from './employee.ts'
+import type { FurnitureName, Models } from './models.ts'
+import { BOSS_DESK, BOSS_OFFICE, BOSS_SEAT, DESKS, DOOR, GRID_H, GRID_W, STATIONS, cellCenter, type Cell } from './layout.ts'
+
+/** One office: the room of one session, with its boss and its workers. */
+export interface Room {
+  /** Everything in the room. Move this group to place the room in the building. */
+  group: THREE.Group
+  /** Shows the session. Undefined = an empty office with an idle boss. */
+  sync(session: SessionState | undefined): void
+  /** Stores what an agent says to the boss when it is done. Call before the sync that removes it. */
+  report(agentId: string, text: string): void
+  tick(time: number, dt: number): void
+  dispose(): void
+}
+
+export const WALL_H = 2.2
+export const WALL_T = 0.15
+/** The chair is a little larger than the kit's scale, so the chunky characters fit between the armrests. */
+const CHAIR_SCALE = 1.1
+const X0 = -GRID_W / 2
+const Z0 = -GRID_H / 2
+
+/** onSelect gets the key of a clicked character (an agent id, or BOSS), or null for a click on the room sign. */
+export function createRoom(models: Models | null, hall: Hall, onSelect: (key: string | null) => void): Room {
+  const group = new THREE.Group()
+
+  /** Adds a box whose center is at (x, y, z). */
+  function box(w: number, h: number, d: number, color: number, x: number, y: number, z: number, glass = false): THREE.Mesh {
+    const material = new THREE.MeshLambertMaterial({ color, flatShading: true, transparent: glass, opacity: glass ? 0.3 : 1 })
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material)
+    mesh.position.set(x, y, z)
+    mesh.castShadow = !glass
+    mesh.receiveShadow = true
+    group.add(mesh)
+    return mesh
+  }
+
+  /** Adds a furniture model with its base center at (x, y, z). */
+  function put(name: FurnitureName, x: number, y: number, z: number, turn = 0, stretchX = 1, scale = 1) {
+    const model = models!.furniture(name)
+    model.position.set(x, y, z)
+    model.rotation.y = turn
+    model.scale.set(scale * stretchX, scale, scale)
+    group.add(model)
+  }
+
+  // Floor, boss rug, back walls.
+  box(GRID_W, 0.2, GRID_H, 0xcfd4dc, 0, -0.1, 0)
+  box(BOSS_OFFICE.w, 0.02, BOSS_OFFICE.h, 0x7c8aa5, X0 + BOSS_OFFICE.w / 2, 0.01, Z0 + BOSS_OFFICE.h / 2)
+  box(WALL_T, WALL_H, GRID_H + WALL_T, 0xe9e4da, X0 - WALL_T / 2, WALL_H / 2, -WALL_T / 2)
+  box(GRID_W, WALL_H, WALL_T, 0xe9e4da, 0, WALL_H / 2, Z0 - WALL_T / 2)
+
+  // Door in the back wall.
+  const door = cellCenter(DOOR)
+  if (models) {
+    put('doorway', door.x, 0, Z0 + 0.12)
+    put('pottedPlant', X0 + GRID_W - 0.6, 0, Z0 + 0.6)
+    put('pottedPlant', X0 + 0.6, 0, Z0 + GRID_H - 0.6)
+  } else {
+    box(1, 1.9, 0.08, 0x7a5236, door.x, 0.95, Z0 + 0.04)
+    box(0.08, 0.08, 0.06, 0xe0c060, door.x + 0.32, 0.95, Z0 + 0.11)
+  }
+
+  // Glass partitions of the boss office, with a doorway in the front one.
+  const frontZ = Z0 + BOSS_OFFICE.h
+  const sideX = X0 + BOSS_OFFICE.w
+  const glassH = 1.6
+  const leftW = BOSS_OFFICE.doorwayX
+  const rightW = BOSS_OFFICE.w - BOSS_OFFICE.doorwayX - 1
+  box(leftW, glassH, 0.06, 0x9fd3e6, X0 + leftW / 2, glassH / 2, frontZ, true)
+  box(rightW, glassH, 0.06, 0x9fd3e6, sideX - rightW / 2, glassH / 2, frontZ, true)
+  box(0.06, glassH, BOSS_OFFICE.h, 0x9fd3e6, sideX, glassH / 2, Z0 + BOSS_OFFICE.h / 2, true)
+
+  // Stations: bookshelf (reading) and server rack (commands) at the back wall, globe (web) at the left wall.
+  for (const cell of STATIONS.books.cells) {
+    const p = cellCenter(cell)
+    if (models) put('bookcaseOpen', p.x, 0, Z0 + 0.3)
+    else box(0.8, 1.7, 0.4, 0x8a6a4a, p.x, 0.85, Z0 + 0.25)
+  }
+  const rack = cellCenter(STATIONS.server.cells[0])
+  box(0.8, 1.8, 0.6, 0x2a2f3a, rack.x, 0.9, Z0 + 0.35)
+  const rackLights = [0, 1, 2, 3, 4].map((row) => box(0.5, 0.05, 0.02, 0x4be08a, rack.x, 0.4 + row * 0.3, Z0 + 0.66))
+  for (const light of rackLights) light.material = new THREE.MeshBasicMaterial({ color: 0x4be08a })
+  const globeCell = cellCenter(STATIONS.web.cells[0])
+  box(0.5, 0.7, 0.5, 0x6b4a34, X0 + 0.4, 0.35, globeCell.z)
+  const globe = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.34, 1),
+    new THREE.MeshLambertMaterial({ color: 0x3f8fd0, flatShading: true }),
+  )
+  globe.position.set(X0 + 0.4, 1.12, globeCell.z)
+  globe.castShadow = true
+  group.add(globe)
+
+  /** A desk with a monitor, and a chair at the seat cell behind it. */
+  function desk(deskCell: Cell, seatCell: Cell, width: number, color: number) {
+    const d = cellCenter(deskCell)
+    const s = cellCenter(seatCell)
+    if (models) {
+      // The kit's models face +z. The sitter is on the -z side, so desk and screen turn around.
+      put('desk', d.x, 0, d.z, Math.PI, width / 1.46)
+      put('computerScreen', d.x, 0.76, d.z + 0.12, Math.PI)
+      put('chairDesk', s.x, 0, s.z, 0, 1, CHAIR_SCALE)
+      return
+    }
+    box(width, 0.08, 0.8, color, d.x, 0.75, d.z)
+    for (const side of [-1, 1]) box(0.08, 0.71, 0.7, color, d.x + side * (width / 2 - 0.08), 0.355, d.z)
+    box(0.5, 0.34, 0.04, 0x262a33, d.x, 1.03, d.z + 0.15)
+    box(0.06, 0.1, 0.06, 0x262a33, d.x, 0.84, d.z + 0.15)
+    box(0.5, 0.08, 0.5, 0x4a5261, s.x, 0.45, s.z)
+    box(0.5, 0.55, 0.08, 0x4a5261, s.x, 0.72, s.z - 0.25)
+  }
+  desk(BOSS_DESK, BOSS_SEAT, 2.6, 0x6b4a34)
+  for (const d of DESKS) desk(d.desk, d.seat, 1.5, 0xb89a72)
+
+  // A sign at the middle of the front edge with the project name. It is clear of the bubbles and the lounge there.
+  const sign = document.createElement('div')
+  sign.addEventListener('click', () => onSelect(null))
+  const signObject = new CSS2DObject(sign)
+  signObject.position.set(0, 0, Z0 + GRID_H)
+  signObject.center.set(0.5, -0.4)
+  group.add(signObject)
+
+  const boss = createCharacter(true, models, () => onSelect(BOSS))
+  boss.sitAt(BOSS_SEAT)
+  group.add(boss.group)
+
+  const employees = new Map<string, Employee>() // agents that are present
+  const leaving = new Set<Employee>() // done agents on their way out
+  const reports = new Map<string, string>()
+  let first = true
+
+  function remove(employee: Employee) {
+    group.remove(employee.character.group)
+    employee.dispose()
+  }
+
+  function sync(session: SessionState | undefined) {
+    const agents = session?.agents ?? {}
+    // Agents that are already there when the room appears are seated without a walk-in.
+    const instant = first
+    first = false
+
+    const waiting = Object.values(agents).some((agent) => agent.status === 'waiting')
+    sign.className = `sign${waiting ? ' waiting' : ''}`
+    sign.textContent = session ? `${waiting ? '! ' : ''}${session.project ?? 'session'} · ${session.sessionId.slice(-4)}` : 'No active sessions'
+
+    boss.update(agents[BOSS] ?? newAgent(null, 0))
+    for (const [id, employee] of employees) {
+      if (agents[id]) continue
+      employees.delete(id)
+      leaving.add(employee)
+      employee.finish(reports.get(id) ?? '', () => {
+        leaving.delete(employee)
+        remove(employee)
+      })
+      reports.delete(id)
+    }
+    for (const [id, agent] of Object.entries(agents)) {
+      if (id === BOSS) continue
+      let employee = employees.get(id)
+      if (!employee) {
+        const taken = new Set([...employees.values(), ...leaving].map((e) => e.desk))
+        // Every second desk first, so neighbouring name tags do not overlap.
+        const free = [0, 2, 4, 1, 3, 5].find((index) => !taken.has(index))
+        if (free === undefined) continue // more agents than desks: not shown
+        employee = createEmployee(free, instant, models, () => onSelect(id), hall)
+        group.add(employee.character.group)
+        employees.set(id, employee)
+      }
+      employee.update(agent)
+    }
+  }
+
+  return {
+    group,
+    sync,
+    report: (agentId, text) => reports.set(agentId, text),
+    tick(time, dt) {
+      boss.tick(time, dt)
+      globe.rotation.y = time * 0.5
+      rackLights.forEach((light, row) => (light.visible = Math.sin(time * 3 + row * 1.7) > -0.3))
+      for (const employee of [...employees.values(), ...leaving]) employee.character.tick(time, dt)
+    },
+    dispose() {
+      for (const employee of [...employees.values(), ...leaving]) employee.dispose()
+      boss.dispose()
+      sign.remove()
+      group.traverse((object) => {
+        if (object instanceof THREE.Mesh) {
+          object.geometry.dispose()
+          object.material.dispose()
+        }
+      })
+    },
+  }
+}

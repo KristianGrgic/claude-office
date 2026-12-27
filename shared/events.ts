@@ -1,0 +1,35 @@
+export const SERVER_PORT = 4599
+
+export type EventKind =
+  | 'session_start'
+  | 'user_prompt'
+  | 'agent_spawn'
+  | 'tool_start'
+  | 'tool_end'
+  | 'agent_done'
+  | 'waiting_for_user'
+  | 'turn_end'
+  | 'session_end'
+
+export interface OfficeEvent {
+  sessionId: string
+  /** Folder name of the session's working directory */
+  project: string | null
+  /** null = the orchestrator (the boss) */
+  agentId: string | null
+  /** null = spawned by the orchestrator */
+  parentAgentId: string | null
+  agentType: string | null
+  /** Role from the CLAUDE.md role table, derived from the spawn description */
+  role: string | null
+  model: string | null
+  kind: EventKind
+  tool: string | null
+  toolUseId: string | null
+  summary: string
+  ts: number
+}
+
+export type ServerMessage =
+  | { type: 'snapshot'; state: import('./state.ts').OfficeState }
+  | { type: 'event'; event: OfficeEvent }

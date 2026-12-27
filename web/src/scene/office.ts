@@ -1,0 +1,329 @@
+import * as THREE from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
+import type { OfficeState } from '../../../shared/state.ts'
+import type { Hall } from './employee.ts'
+import { DOOR, GRID_H, GRID_W, cellCenter, type Cell } from './layout.ts'
+import { loadModels, type FurnitureName, type Models } from './models.ts'
+import { WALL_H, WALL_T, createRoom, type Room } from './room.ts'
+
+/** The building: one room per session, the camera and the lights. */
+export interface OfficeScene {
+  /** Shows every session in its own room. */
+  sync(state: OfficeState): void
+  /** Moves the camera to the room of a session. Null = the first room. */
+  focus(sessionId: string | null): void
+  /** Stores what an agent says to the boss when it is done. Call before the sync that removes it. */
+  report(sessionId: string, agentId: string, text: string): void
+  dispose(): void
+}
+
+// One building: rooms stand in rows of two. A strip runs between the two columns, and a hallway runs behind
+// each row, where the doors are. Where the strip crosses the hallway between the first two rows, the hallway
+// is deeper: that is the plaza with the lounge. A room keeps its place until its session ends.
+const COLUMNS = 2
+const HALLWAY = 3
+const PLAZA_D = 7 // the depth of the hallway between the first two rows
+const STRIP_W = 7
+const PITCH_X = GRID_W + STRIP_W + WALL_T
+const PITCH_Z = GRID_H + WALL_T + HALLWAY
+/** The z of the middle of the rooms in a row. */
+const rowZ = (row: number) => row * PITCH_Z + (row >= 1 ? PLAZA_D - HALLWAY : 0)
+const slotPosition = (slot: number) => new THREE.Vector3((slot % COLUMNS) * PITCH_X, 0, rowZ(Math.floor(slot / COLUMNS)))
+// The building's back corner.
+const MIN_X = -GRID_W / 2 - WALL_T * 2
+const MIN_Z = -GRID_H / 2 - WALL_T - HALLWAY
+const STRIP_X0 = GRID_W / 2 // the left edge of the strip
+/** Walkers use the side of a hallway that is next to the doors, and the left side of the strip. */
+const walkZ = (row: number) => rowZ(row) - GRID_H / 2 - WALL_T - 0.6
+const LANE_X = STRIP_X0 + 0.7
+const HALL_FLOOR_Y = -0.03
+/** The entrance is in the outer back wall, at the end of the strip. */
+const ENTRANCE = { x: STRIP_X0 + STRIP_W / 2, z: MIN_Z + 0.4 }
+// The plaza is the middle of the first four rooms. Two sofas face each other across a coffee table.
+// The coffee bar stands in front of them and faces the camera.
+const PLAZA_Z0 = GRID_H / 2
+const PLAZA_Z1 = PLAZA_Z0 + PLAZA_D
+const PLAZA = { x: STRIP_X0 + STRIP_W / 2, z: PLAZA_Z0 + PLAZA_D / 2 }
+const SOFA_Z = PLAZA.z - 1
+const SOFA_DX = 1.4 // from the table to the middle of a sofa
+const BAR_Z = PLAZA.z + 1.3
+const SOFA_ENTRY_Z = SOFA_Z - 1.5 // workers walk in between the sofas from the back
+/** Lounge spots with the way to them from the lane. face = rotation around y. sit = a sofa seat. */
+const COFFEE_SPOTS = [
+  // Two seats on each sofa.
+  ...[-1, 1].flatMap((side) =>
+    [-0.42, 0.42].map((dz) => ({
+      x: PLAZA.x + side * SOFA_DX,
+      z: SOFA_Z + dz,
+      face: (-side * Math.PI) / 2,
+      sit: true,
+      via: [
+        { x: LANE_X, z: SOFA_ENTRY_Z },
+        { x: PLAZA.x + side * 0.75, z: SOFA_ENTRY_Z },
+        { x: PLAZA.x + side * 0.75, z: SOFA_Z + dz },
+      ],
+    })),
+  ),
+  // Three standing spots in front of the bar.
+  ...[-0.9, 0, 0.9].map((dx) => ({
+    x: PLAZA.x + dx,
+    z: BAR_Z + 0.8,
+    face: Math.PI,
+    sit: false,
+    via: [{ x: LANE_X, z: BAR_Z + 0.8 }],
+  })),
+]
+
+/** The hallway routes for the room in a slot, as cells of that room's grid. */
+function hallFor(slot: number): Hall {
+  const room = slotPosition(slot)
+  const row = Math.floor(slot / COLUMNS)
+  const local = (p: { x: number; z: number }): Cell => ({ x: p.x - room.x + GRID_W / 2 - 0.5, z: p.z - room.z + GRID_H / 2 - 0.5 })
+  const outsideDoor = { x: room.x + cellCenter(DOOR).x, z: walkZ(row) }
+  const lane = { x: LANE_X, z: walkZ(row) }
+  return {
+    fromEntrance: [ENTRANCE, { x: LANE_X, z: walkZ(0) }, lane, outsideDoor].map(local),
+    toCoffee(desk) {
+      const spot = COFFEE_SPOTS[(slot * 3 + desk) % COFFEE_SPOTS.length]
+      return { route: [outsideDoor, lane, ...spot.via, spot].map(local), face: spot.face, sit: spot.sit }
+    },
+  }
+}
+
+/** The key of the empty room that is shown while there is no session. */
+const EMPTY = ''
+
+const CAMERA_OFFSET = new THREE.Vector3(60, 60, 60) // the isometric direction
+const SUN_OFFSET = new THREE.Vector3(12, 28, 20)
+
+/** onSelect gets the session of the clicked room, and the clicked character's key or null for the room sign. */
+export async function createOfficeScene(
+  container: HTMLElement,
+  onSelect: (sessionId: string | null, key: string | null) => void,
+): Promise<OfficeScene> {
+  // Without the model files the office falls back to boxes and capsules.
+  const models: Models | null = await loadModels().catch(() => null)
+
+  const scene = new THREE.Scene()
+  scene.background = new THREE.Color(0x1b1e24)
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true })
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap
+  container.appendChild(renderer.domElement)
+
+  const labels = new CSS2DRenderer()
+  labels.domElement.className = 'labels'
+  container.appendChild(labels.domElement)
+
+  const camera = new THREE.OrthographicCamera()
+  camera.near = 1
+  camera.far = 400
+  camera.position.copy(CAMERA_OFFSET)
+
+  // Left drag moves, right drag rotates, the wheel zooms toward the cursor.
+  const controls = new OrbitControls(camera, renderer.domElement)
+  controls.target.set(0, 0.5, 0)
+  controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE }
+  controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE }
+  controls.screenSpacePanning = false // move along the floor
+  controls.zoomToCursor = true
+  controls.minZoom = 0.25
+  controls.maxZoom = 6
+  controls.minPolarAngle = 0.2
+  controls.maxPolarAngle = Math.PI * 0.44 // never look from below the floor
+  controls.enableDamping = true
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8890a0, 1.6))
+  // The sun follows the camera target, so the shadows stay sharp in the room that is in view.
+  const sun = new THREE.DirectionalLight(0xfff2dd, 1.8)
+  sun.castShadow = true
+  sun.shadow.mapSize.set(4096, 4096)
+  Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 90 })
+  scene.add(sun, sun.target)
+
+  const rooms = new Map<string, { room: Room; slot: number }>()
+
+  // The building's floor shows as hallway between the rooms. Two outer walls close the back sides.
+  const slab = (color: number) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color, flatShading: true }))
+    mesh.castShadow = mesh.receiveShadow = true
+    scene.add(mesh)
+    return mesh
+  }
+  const floor = slab(0x8f96a3)
+  const outerLeft = slab(0xe9e4da)
+  const outerBack = slab(0xe9e4da)
+
+  // The entrance door, and the lounge with its coffee bar.
+  const fixture = (w: number, h: number, d: number, color: number, x: number, y: number, z: number) => {
+    const mesh = slab(color)
+    mesh.scale.set(w, h, d)
+    mesh.position.set(x, y + h / 2, z)
+  }
+  if (models) {
+    const put = (name: FurnitureName, x: number, y: number, z: number, turn = 0) => {
+      const model = models.furniture(name)
+      model.position.set(x, y, z)
+      model.rotation.y = turn
+      scene.add(model)
+      return new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3())
+    }
+    put('doorway', ENTRANCE.x, HALL_FLOOR_Y, MIN_Z + 0.12)
+    // The kit's models face +z. The bar faces the camera, the sofas face the table between them.
+    const cabinet = put('kitchenCabinet', PLAZA.x, HALL_FLOOR_Y, BAR_Z)
+    put('kitchenCoffeeMachine', PLAZA.x, HALL_FLOOR_Y + cabinet.y, BAR_Z)
+    for (const side of [-1, 1]) {
+      put('kitchenBar', PLAZA.x + side * cabinet.x, HALL_FLOOR_Y, BAR_Z)
+      put('loungeSofa', PLAZA.x + side * SOFA_DX, HALL_FLOOR_Y, SOFA_Z, (-side * Math.PI) / 2)
+      put('pottedPlant', PLAZA.x + side * 2.6, HALL_FLOOR_Y, BAR_Z)
+    }
+    put('tableCoffee', PLAZA.x, HALL_FLOOR_Y, SOFA_Z, Math.PI / 2)
+  } else {
+    fixture(1, 1.9, 0.08, 0x7a5236, ENTRANCE.x, HALL_FLOOR_Y, MIN_Z + 0.04)
+    fixture(2.8, 0.9, 0.6, 0x6b4a34, PLAZA.x, HALL_FLOOR_Y, BAR_Z)
+    fixture(0.4, 0.5, 0.4, 0x262a33, PLAZA.x, HALL_FLOOR_Y + 0.9, BAR_Z)
+    for (const side of [-1, 1]) fixture(0.8, 0.4, 1.8, 0x4a5261, PLAZA.x + side * SOFA_DX, HALL_FLOOR_Y, SOFA_Z)
+  }
+
+  /** Sizes the building for the number of room rows in use. */
+  function layoutBuilding(rows: number) {
+    const minX = MIN_X
+    const maxX = (COLUMNS - 1) * PITCH_X + GRID_W / 2 + 1
+    const minZ = MIN_Z
+    // The floor always reaches to the end of the plaza, also when only the first row is in use.
+    const maxZ = Math.max(rowZ(rows - 1) + GRID_H / 2 + 1, PLAZA_Z1)
+    const midX = (minX + maxX) / 2
+    const midZ = (minZ + maxZ) / 2
+    floor.scale.set(maxX - minX, 0.2, maxZ - minZ)
+    floor.position.set(midX, -0.13, midZ) // just below the room floors
+    outerLeft.scale.set(WALL_T, WALL_H, maxZ - minZ)
+    outerLeft.position.set(minX + WALL_T / 2, WALL_H / 2, midZ)
+    outerBack.scale.set(maxX - minX, WALL_H, WALL_T)
+    outerBack.position.set(midX, WALL_H / 2, minZ - WALL_T / 2)
+  }
+
+  function addRoom(key: string) {
+    const taken = new Set([...rooms.values()].map((entry) => entry.slot))
+    let slot = 0
+    while (taken.has(slot)) slot++
+    const room = createRoom(models, hallFor(slot), (agentKey) => onSelect(key === EMPTY ? null : key, agentKey))
+    room.group.position.copy(slotPosition(slot))
+    scene.add(room.group)
+    rooms.set(key, { room, slot })
+    return room
+  }
+
+  function removeRoom(key: string) {
+    const entry = rooms.get(key)
+    if (!entry) return
+    scene.remove(entry.room.group)
+    entry.room.dispose()
+    rooms.delete(key)
+  }
+
+  function sync(state: OfficeState) {
+    for (const key of [...rooms.keys()]) {
+      if (key !== EMPTY && !state[key]) removeRoom(key)
+    }
+    const sessions = Object.values(state)
+    if (!sessions.length) {
+      ;(rooms.get(EMPTY)?.room ?? addRoom(EMPTY)).sync(undefined)
+      resizeBuilding()
+      return
+    }
+    removeRoom(EMPTY)
+    for (const session of sessions) {
+      ;(rooms.get(session.sessionId)?.room ?? addRoom(session.sessionId)).sync(session)
+    }
+    resizeBuilding()
+  }
+
+  function resizeBuilding() {
+    const lastSlot = Math.max(0, ...[...rooms.values()].map((entry) => entry.slot))
+    layoutBuilding(Math.floor(lastSlot / COLUMNS) + 1)
+  }
+
+  // The camera glides to the focused room. A drag by the user cancels the glide.
+  let goal: THREE.Vector3 | undefined
+  controls.addEventListener('start', () => (goal = undefined))
+
+  function focus(sessionId: string | null) {
+    const entry = rooms.get(sessionId ?? EMPTY) ?? [...rooms.values()][0]
+    if (entry) goal = slotPosition(entry.slot).setY(0.5)
+  }
+
+  function resize() {
+    const { clientWidth: w, clientHeight: h } = container
+    if (!w || !h) return
+    renderer.setSize(w, h)
+    labels.setSize(w, h)
+    const aspect = w / h
+    const halfH = Math.max(6.2, 9.2 / aspect) // at zoom 1 one whole room is in view
+    Object.assign(camera, { left: -halfH * aspect, right: halfH * aspect, top: halfH, bottom: -halfH })
+    camera.updateProjectionMatrix()
+  }
+
+  // A click on a character selects it. A drag is not a click.
+  const raycaster = new THREE.Raycaster()
+  const pressed = new THREE.Vector2()
+  renderer.domElement.addEventListener('pointerdown', (event) => pressed.set(event.clientX, event.clientY))
+  renderer.domElement.addEventListener('click', (event) => {
+    if (pressed.distanceTo(new THREE.Vector2(event.clientX, event.clientY)) > 4) return
+    const rect = renderer.domElement.getBoundingClientRect()
+    const point = new THREE.Vector2(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      1 - ((event.clientY - rect.top) / rect.height) * 2,
+    )
+    raycaster.setFromCamera(point, camera)
+    const hit = raycaster.intersectObjects(scene.children).find((h) => h.object.userData.onClick)
+    hit?.object.userData.onClick()
+  })
+
+  const observer = new ResizeObserver(resize)
+  observer.observe(container)
+  resize()
+
+  let lastTime = 0
+  renderer.setAnimationLoop((ms) => {
+    const time = ms / 1000
+    const dt = Math.min(time - lastTime, 0.1) // a background tab must not cause a jump
+    lastTime = time
+
+    if (goal) {
+      const step = goal.clone().sub(controls.target)
+      if (step.length() < 0.01) goal = undefined
+      step.multiplyScalar(Math.min(1, dt * 6))
+      controls.target.add(step)
+      camera.position.add(step)
+    }
+    controls.update()
+    sun.position.copy(controls.target).add(SUN_OFFSET)
+    sun.target.position.copy(controls.target)
+
+    for (const { room } of rooms.values()) room.tick(time, dt)
+    renderer.render(scene, camera)
+    labels.render(scene, camera)
+  })
+
+  return {
+    sync,
+    focus,
+    report: (sessionId, agentId, text) => rooms.get(sessionId)?.room.report(agentId, text),
+    dispose() {
+      renderer.setAnimationLoop(null)
+      for (const key of [...rooms.keys()]) removeRoom(key)
+      for (const mesh of [floor, outerLeft, outerBack]) {
+        mesh.geometry.dispose()
+        mesh.material.dispose()
+      }
+      controls.dispose()
+      observer.disconnect()
+      renderer.dispose()
+      renderer.domElement.remove()
+      labels.domElement.remove()
+    },
+  }
+}

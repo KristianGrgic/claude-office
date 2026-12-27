@@ -1,0 +1,256 @@
+import * as THREE from 'three'
+import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
+import type { AgentState } from '../../../shared/state.ts'
+import { cellCenter, type Cell } from './layout.ts'
+import type { CharacterName, Models } from './models.ts'
+
+/** Tag colour and character model per role. Change a row to change who plays the role. */
+const ROLES: Record<string, { color: number; model: CharacterName }> = {
+  Implementer: { color: 0x4f8fd9, model: 'male-a' },
+  Reviewer: { color: 0xd9644f, model: 'female-a' },
+  'Fit reviewer': { color: 0xd99a4f, model: 'female-b' },
+  'Browser verifier': { color: 0x56b870, model: 'male-b' },
+  'Test runner': { color: 0x9a6fd0, model: 'female-c' },
+  Explorer: { color: 0x3fb5b0, model: 'male-c' },
+  'Plan agent': { color: 0xd06fa8, model: 'female-d' },
+}
+const BOSS = { color: 0x6c7cff, model: 'male-d' as CharacterName }
+const DEFAULT = { color: 0x8a93a3, model: 'male-e' as CharacterName }
+
+const WALK_SPEED = 3.5 // cells per second
+/** A sofa seat is this much lower than a desk chair. */
+const SOFA_LOWER = 0.16
+const FADE = 0.2 // seconds between two animations
+
+export interface Character {
+  group: THREE.Group
+  /** Refreshes the name tag, the bubble and the look from the agent state. */
+  update(agent: AgentState): void
+  /** Shows fixed bubble text until called with null. */
+  say(text: string | null): void
+  /** Sits on the chair at a cell. With sofaFace: sits relaxed on a sofa seat and faces that direction. */
+  sitAt(cell: Cell, sofaFace?: number): void
+  standAt(cell: Cell): void
+  walk(path: Cell[], onArrive: () => void): void
+  /** The animation to play while standing still, for example at a station. Null = idle. */
+  act(clip: string | null): void
+  /** Called every frame: time and frame duration in seconds. */
+  tick(time: number, dt: number): void
+  dispose(): void
+}
+
+function bubbleText(agent: AgentState): string {
+  if (agent.status === 'idle') return ''
+  if (agent.status === 'waiting') return agent.summary || 'Waiting for you'
+  const tool = agent.tool?.split('__').pop() // mcp__Server__navigate -> navigate
+  if (tool) return agent.summary ? `${tool} · ${agent.summary}` : tool
+  return agent.summary || '…'
+}
+
+/** An arm movement on top of the animation: waving for attention, or typing at the desk. */
+type Gesture = 'wave' | 'type' | null
+
+/** The look of a character: how high it sits, and how it animates. */
+interface Body {
+  object: THREE.Object3D
+  /** Where the character's origin is while it sits: height above the floor, and distance forward from the seat center. */
+  seatedY: number
+  seatedZ: number
+  setColor(color: number): void
+  animate(pose: string, gesture: Gesture, time: number, dt: number): void
+}
+
+/** Fallback when the models did not load: a capsule and a head. */
+function placeholderBody(): Body {
+  const object = new THREE.Group()
+  const material = new THREE.MeshLambertMaterial({ flatShading: true })
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.5, 2, 8), material)
+  body.position.y = 0.47
+  const head = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.2, 1),
+    new THREE.MeshLambertMaterial({ color: 0xf0c8a0, flatShading: true }),
+  )
+  head.position.y = 1.12
+  body.castShadow = head.castShadow = true
+  object.add(body, head)
+  return {
+    object,
+    seatedY: 0.28,
+    seatedZ: 0,
+    setColor: (color) => material.color.setHex(color),
+    animate(pose, _gesture, time) {
+      object.position.y = pose === 'walk' ? Math.abs(Math.sin(time * 10)) * 0.06 : 0
+    },
+  }
+}
+
+function modelBody(models: Models, name: CharacterName): Body {
+  const { object, clips } = models.character(name)
+  const mixer = new THREE.AnimationMixer(object)
+  let current: THREE.AnimationAction | undefined
+  const armRight = object.getObjectByName('arm-right')
+  const armLeft = object.getObjectByName('arm-left')
+  let currentPose = ''
+  return {
+    object,
+    // The sit animation puts the hips just above the origin. The seat top is at 0.59, the backrest behind.
+    seatedY: 0.54,
+    seatedZ: 0.1,
+    setColor() {},
+    animate(pose, gesture, time, dt) {
+      if (pose !== currentPose) {
+        currentPose = pose
+        const clip = THREE.AnimationClip.findByName(clips, pose)
+        const next = clip && mixer.clipAction(clip)
+        if (next) {
+          next.reset().fadeIn(FADE).play()
+          current?.fadeOut(FADE)
+          current = next
+        }
+      }
+      mixer.update(dt)
+      // Gestures overwrite the arm bones after the animation has set them.
+      // In the rest pose the arms point sideways: z lifts or lowers them, y swings them forward.
+      if (gesture === 'wave') {
+        armRight?.rotation.set(0, 0, -0.9 + Math.sin(time * 9) * 0.4)
+      } else if (gesture === 'type') {
+        armRight?.rotation.set(0, 1.25, 0.25 + Math.sin(time * 14) * 0.12)
+        armLeft?.rotation.set(0, -1.25, -0.25 + Math.sin(time * 14 + 2) * 0.12)
+      }
+    },
+  }
+}
+
+export function createCharacter(isBoss: boolean, models: Models | null, onClick: () => void): Character {
+  const group = new THREE.Group()
+  // An invisible box that takes the mouse click for the whole character.
+  const hitBox = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.5, 0.8), new THREE.MeshBasicMaterial({ visible: false }))
+  hitBox.position.y = 0.75
+  hitBox.userData.onClick = onClick
+  group.add(hitBox)
+  if (isBoss) group.scale.setScalar(1.15)
+
+  const element = document.createElement('div')
+  element.className = 'character'
+  const bubble = document.createElement('div')
+  const tag = document.createElement('div')
+  element.append(bubble, tag)
+  tag.addEventListener('click', onClick)
+  const label = new CSS2DObject(element)
+  label.position.y = 1.5
+  label.center.set(0.5, 1) // anchor the bottom edge, so the bubble grows upward
+  group.add(label)
+
+  let body: Body | undefined
+  let bodyModel: CharacterName | undefined
+  let working = false
+  let waiting = false
+  let seated = false
+  let onSofa = false
+  let standClip: string | null = null
+  let stateText = ''
+  let fixedText: string | null = null
+  let path: { x: number; z: number }[] = []
+  let onArrive: (() => void) | undefined
+  const phase = Math.random() * Math.PI * 2
+
+  function setLook(look: { color: number; model: CharacterName }) {
+    if (!body || (models && bodyModel !== look.model)) {
+      if (body) group.remove(body.object)
+      body = models ? modelBody(models, look.model) : placeholderBody()
+      bodyModel = look.model
+      group.add(body.object)
+    }
+    body.setColor(look.color)
+    tag.style.borderBottom = `2px solid #${look.color.toString(16).padStart(6, '0')}`
+  }
+  setLook(isBoss ? BOSS : DEFAULT)
+
+  function showBubble() {
+    const text = fixedText ?? stateText
+    bubble.textContent = text
+    bubble.className = text ? 'bubble' : 'bubble hidden'
+  }
+  showBubble()
+
+  function placeAt(cell: Cell) {
+    const p = cellCenter(cell)
+    group.position.set(p.x, 0, p.z)
+    path = []
+  }
+
+  return {
+    group,
+    update(agent) {
+      const name = isBoss ? 'Boss' : (agent.role ?? agent.agentType ?? 'Agent')
+      tag.className = `tag ${agent.status}`
+      tag.textContent = (agent.status === 'waiting' ? '! ' : '') + name + (agent.model ? ` · ${agent.model}` : '')
+      working = agent.status === 'working'
+      waiting = agent.status === 'waiting'
+      if (!isBoss) setLook(ROLES[agent.role ?? ''] ?? DEFAULT)
+      stateText = bubbleText(agent)
+      showBubble()
+    },
+    say(text) {
+      fixedText = text
+      showBubble()
+    },
+    sitAt(cell, sofaFace) {
+      placeAt(cell)
+      const face = sofaFace ?? 0
+      group.position.x += Math.sin(face) * body!.seatedZ
+      group.position.z += Math.cos(face) * body!.seatedZ
+      group.rotation.y = face
+      seated = true
+      onSofa = sofaFace !== undefined
+    },
+    standAt(cell) {
+      placeAt(cell)
+      seated = false
+    },
+    walk(cells, arrive) {
+      seated = false
+      path = cells.map(cellCenter)
+      onArrive = arrive
+      if (!cells.length) {
+        onArrive = undefined
+        arrive()
+      }
+    },
+    act(clip) {
+      standClip = clip
+    },
+    tick(time, dt) {
+      const target = path[0]
+      if (target) {
+        const dx = target.x - group.position.x
+        const dz = target.z - group.position.z
+        const distance = Math.hypot(dx, dz)
+        const step = WALK_SPEED * dt
+        if (distance <= step) {
+          group.position.x = target.x
+          group.position.z = target.z
+          path.shift()
+          if (!path.length) {
+            const arrive = onArrive
+            onArrive = undefined
+            arrive?.()
+          }
+        } else {
+          group.position.x += (dx / distance) * step
+          group.position.z += (dz / distance) * step
+          group.rotation.y = Math.atan2(dx, dz)
+        }
+      }
+      const walking = path.length > 0
+      // A working character at its desk bobs a little.
+      const atDesk = seated && !onSofa
+      group.position.y = !seated ? 0 : onSofa ? body!.seatedY - SOFA_LOWER : body!.seatedY + (working ? Math.abs(Math.sin(time * 6 + phase)) * 0.04 : 0)
+      const gesture = walking ? null : waiting ? 'wave' : atDesk && working ? 'type' : null
+      body!.animate(walking ? 'walk' : seated ? 'sit' : (standClip ?? 'idle'), gesture, time, dt)
+    },
+    dispose() {
+      element.remove()
+    },
+  }
+}

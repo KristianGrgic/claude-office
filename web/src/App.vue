@@ -1,0 +1,59 @@
+<script setup lang="ts">
+import { BOSS, type SessionState } from '../../shared/state.ts'
+import { alertsOn, toggleAlerts } from './alerts.ts'
+import AgentPanel from './components/AgentPanel.vue'
+import OfficeScene from './components/OfficeScene.vue'
+import { connected, office, selectedAgent, selectedId } from './store.ts'
+
+const workers = (session: SessionState) => Object.keys(session.agents).length - 1
+const isWaiting = (session: SessionState) => Object.values(session.agents).some((a) => a.status === 'waiting')
+const isIdle = (session: SessionState) => workers(session) === 0 && session.agents[BOSS]?.status === 'idle'
+</script>
+
+<template>
+  <OfficeScene />
+  <header>
+    <span>Claude Office <small :class="{ on: connected }">{{ connected ? 'connected' : 'server offline' }}</small></span>
+    <button class="bell" :class="{ on: alertsOn }" title="Sound and notification when a session waits for you" @click="toggleAlerts">
+      {{ alertsOn ? 'Alerts on' : 'Alerts off' }}
+    </button>
+    <nav>
+      <small v-if="!Object.keys(office).length" class="empty">No active sessions. Run npm run replay.</small>
+      <button
+        v-for="session in office"
+        :key="session.sessionId"
+        :class="{ selected: session.sessionId === selectedId, waiting: isWaiting(session), idle: isIdle(session) }"
+        :title="session.sessionId"
+        @click="((selectedId = session.sessionId), (selectedAgent = null))"
+      >
+        {{ isWaiting(session) ? '! ' : '' }}{{ session.project ?? 'session' }}
+        <small>{{ session.sessionId.slice(-4) }} · {{ workers(session) }}</small>
+      </button>
+    </nav>
+  </header>
+  <AgentPanel />
+</template>
+
+<style>
+body { margin: 0; background: #1b1e24; overflow: hidden; }
+header { position: fixed; top: 12px; left: 16px; right: 16px; font: 600 14px system-ui, sans-serif; color: #e6e6e6; }
+header small { font-size: 11px; color: #e06c6c; margin-left: 8px; }
+header small.on { color: #6cc070; }
+header small.empty { color: #8a8f99; margin-left: 0; }
+.bell { margin-left: 12px; font: 600 11px system-ui, sans-serif; padding: 3px 9px; border-radius: 10px; border: 1px solid #3a404c; background: #23272f; color: #8a8f99; cursor: pointer; }
+.bell.on { color: #6cc070; border-color: #6cc070; }
+nav { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+nav button {
+  font: 600 12px system-ui, sans-serif;
+  padding: 4px 10px;
+  border-radius: 12px;
+  border: 1px solid #3a404c;
+  background: #23272f;
+  color: #e6e6e6;
+  cursor: pointer;
+}
+nav button small { color: #8a8f99; margin-left: 4px; font-weight: 400; }
+nav button.idle { color: #8a8f99; }
+nav button.selected { border-color: #6c7cff; background: #2c3350; }
+nav button.waiting { border-color: #f0c040; color: #f0c040; }
+</style>

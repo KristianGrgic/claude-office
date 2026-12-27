@@ -1,0 +1,77 @@
+// The office floor plan as data. One grid cell is one world unit.
+// x grows to the right, z grows toward the camera. The camera looks from the +x +z corner,
+// so the back walls are at x = 0 and z = 0.
+
+export interface Cell {
+  x: number
+  z: number
+}
+
+export const GRID_W = 14
+export const GRID_H = 10
+
+/** World position of the center of a cell. The room is centered on the origin. */
+export function cellCenter(cell: Cell): { x: number; z: number } {
+  return { x: cell.x + 0.5 - GRID_W / 2, z: cell.z + 0.5 - GRID_H / 2 }
+}
+
+/** The cell that contains a world position. */
+export function worldToCell(x: number, z: number): Cell {
+  return { x: Math.floor(x + GRID_W / 2), z: Math.floor(z + GRID_H / 2) }
+}
+
+/** The boss office fills the back corner: cells x 0..4, z 0..3. */
+export const BOSS_OFFICE = { w: 5, h: 4, doorwayX: 3 }
+export const BOSS_DESK: Cell = { x: 2, z: 2 }
+export const BOSS_SEAT: Cell = { x: 2, z: 1 }
+/** Where an employee stands to report to the boss. */
+export const REPORT_SPOT: Cell = { x: 2, z: 3 }
+
+/** The door is in the back wall (z = 0). */
+export const DOOR: Cell = { x: 9, z: 0 }
+
+/** Employees sit behind their desk and face the camera. */
+export const DESKS = [2, 4, 6, 8, 10, 12].map((x) => ({
+  desk: { x, z: 7 } as Cell,
+  seat: { x, z: 6 } as Cell,
+}))
+
+/** Places a worker walks to for certain tools. It stands on a `stand` cell and turns to `face` (rotation around y). */
+export type Station = 'books' | 'server' | 'web'
+export const STATIONS: Record<Station, { cells: Cell[]; stand: Cell[]; face: number }> = {
+  // At the back wall.
+  books: { cells: [{ x: 6, z: 0 }, { x: 7, z: 0 }], stand: [{ x: 6, z: 1 }, { x: 7, z: 1 }], face: Math.PI },
+  server: { cells: [{ x: 12, z: 0 }], stand: [{ x: 12, z: 1 }], face: Math.PI },
+  // At the left wall in front of the desks, so its bubbles do not cover other bubbles.
+  web: { cells: [{ x: 0, z: 8 }], stand: [{ x: 1, z: 8 }], face: -Math.PI / 2 },
+}
+
+/** Where a tool is used. Everything that is not listed happens at the desk. */
+export function placeFor(tool: string): Station | 'desk' {
+  if (['Read', 'Grep', 'Glob', 'NotebookRead'].includes(tool)) return 'books'
+  if (['Bash', 'BashOutput'].includes(tool)) return 'server'
+  if (/^Web|browser|chrome/i.test(tool)) return 'web'
+  return 'desk'
+}
+
+const key = (cell: Cell) => `${cell.x},${cell.z}`
+
+// Furniture cells. A seat is walkable only as the start or the end of a path.
+const BLOCKED = new Set<string>([
+  ...[1, 2, 3].map((x) => key({ x, z: BOSS_DESK.z })),
+  key(BOSS_SEAT),
+  ...DESKS.flatMap((d) => [key(d.desk), key(d.seat)]),
+  ...Object.values(STATIONS).flatMap((station) => station.cells.map(key)),
+])
+
+export function isBlocked(cell: Cell): boolean {
+  return cell.x < 0 || cell.z < 0 || cell.x >= GRID_W || cell.z >= GRID_H || BLOCKED.has(key(cell))
+}
+
+/** True when a step between two neighbouring cells passes through a glass partition. */
+export function crossesGlass(a: Cell, b: Cell): boolean {
+  const { w, h, doorwayX } = BOSS_OFFICE
+  const front = a.x === b.x && a.x < w && a.x !== doorwayX && Math.min(a.z, b.z) === h - 1 && Math.max(a.z, b.z) === h
+  const side = a.z === b.z && a.z < h && Math.min(a.x, b.x) === w - 1 && Math.max(a.x, b.x) === w
+  return front || side
+}

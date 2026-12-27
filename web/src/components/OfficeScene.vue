@@ -1,0 +1,88 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { createOfficeScene, type OfficeScene } from '../scene/office.ts'
+import { office, onOfficeEvent, selectedAgent, selectedId } from '../store.ts'
+
+const container = ref<HTMLElement>()
+let scene: OfficeScene | undefined
+
+// The done event carries the agent's last message. The state no longer has the agent by then.
+const unsubscribe = onOfficeEvent((event) => {
+  if (event.kind === 'agent_done' && event.agentId) scene?.report(event.sessionId, event.agentId, event.summary)
+})
+
+let unmounted = false
+const stopWatches: (() => void)[] = []
+
+onMounted(async () => {
+  // A click in a room selects that session, and the clicked character if there is one.
+  const created = await createOfficeScene(container.value!, (sessionId, key) => {
+    if (sessionId) selectedId.value = sessionId
+    selectedAgent.value = key
+  })
+  if (unmounted) return created.dispose()
+  scene = created
+  // Every session has its own room. The selected session is the one the camera goes to.
+  stopWatches.push(
+    watch(office, () => scene?.sync(office), { deep: true, immediate: true }),
+    watch(selectedId, (id) => scene?.focus(id), { immediate: true, flush: 'post' }),
+  )
+})
+onBeforeUnmount(() => {
+  unmounted = true
+  stopWatches.forEach((stop) => stop())
+  unsubscribe()
+  scene?.dispose()
+})
+</script>
+
+<template>
+  <div ref="container" class="office"></div>
+</template>
+
+<style>
+/* isolation keeps the scene's labels below the title bar and the panel */
+.office { position: fixed; inset: 0; isolation: isolate; }
+.office canvas { display: block; cursor: grab; }
+.labels { position: absolute; inset: 0; pointer-events: none; }
+.character { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.bubble {
+  position: relative;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 11px system-ui, sans-serif;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: #f4f5f7;
+  color: #20242c;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+.bubble.hidden { display: none; }
+.tag {
+  font: 600 11px system-ui, sans-serif;
+  padding: 2px 7px;
+  border-radius: 9px;
+  background: rgba(20, 22, 26, 0.85);
+  color: #e6e6e6;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.tag.idle { color: #8a8f99; }
+.sign {
+  font: 700 13px system-ui, sans-serif;
+  padding: 4px 12px;
+  border-radius: 6px;
+  background: #2c3350;
+  border: 1px solid #6c7cff;
+  color: #e6e6e6;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.sign.waiting { background: #f0c040; border-color: #f0c040; color: #20242c; }
+.tag.waiting { background: #f0c040; color: #20242c; animation: pulse 1s ease-in-out infinite alternate; }
+@keyframes pulse { to { box-shadow: 0 0 0 6px rgba(240, 192, 64, 0.35); } }
+</style>
