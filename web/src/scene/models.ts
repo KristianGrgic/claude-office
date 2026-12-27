@@ -5,7 +5,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
 // Kenney "Mini Characters" and "Furniture Kit", both CC0. Files live in web/public/models.
 const FURNITURE = [
   'desk', 'chairDesk', 'computerScreen', 'doorway', 'pottedPlant', 'bookcaseOpen',
-  'kitchenCabinet', 'kitchenBar', 'kitchenCoffeeMachine', 'loungeSofa', 'tableCoffee',
+  'kitchenCabinet', 'kitchenBar', 'kitchenCoffeeMachine', 'loungeSofa', 'tableCoffee', 'tableRound',
 ] as const
 const CHARACTERS = [
   'male-a', 'male-b', 'male-c', 'male-d', 'male-e', 'male-f',

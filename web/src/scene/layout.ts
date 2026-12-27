@@ -29,6 +29,17 @@ export const REPORT_SPOT: Cell = { x: 2, z: 3 }
 
 /** The door is in the back wall (z = 0). */
 export const DOOR: Cell = { x: 9, z: 0 }
+/** Where the boss stands while it waits for the user: just inside the door. */
+export const DOOR_STAND: Cell = { x: 9, z: 1 }
+/** The whiteboard hangs on the back wall of the boss office. The boss stands here to plan. */
+export const BOARD_STAND: Cell = { x: 4, z: 1 }
+
+/** A standing table in the front of the room. Workers that start together meet there before they sit down. */
+export const MEETING_TABLE: Cell[] = [{ x: 7, z: 8 }, { x: 8, z: 8 }]
+/** The places around the table. A worker there faces the middle of the table. */
+export const MEETING_SPOTS: Cell[] = [
+  { x: 6, z: 8 }, { x: 9, z: 8 }, { x: 7, z: 9 }, { x: 8, z: 9 }, { x: 6, z: 9 }, { x: 9, z: 9 },
+]
 
 /** The front row of desks is always there. The back row appears when a session has more workers. */
 export const FRONT_DESKS = 6
@@ -66,6 +77,7 @@ const BLOCKED = new Set<string>([
   key(BOSS_SEAT),
   ...DESKS.flatMap((d) => [key(d.desk), key(d.seat)]),
   ...Object.values(STATIONS).flatMap((station) => station.cells.map(key)),
+  ...MEETING_TABLE.map(key),
 ])
 
 export function isBlocked(cell: Cell): boolean {

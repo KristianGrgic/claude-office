@@ -109,6 +109,18 @@ const EMPTY = ''
 
 const CAMERA_OFFSET = new THREE.Vector3(60, 60, 60) // the isometric direction
 const SUN_OFFSET = new THREE.Vector3(12, 28, 20)
+/**
+ * How much daylight there is at an hour of the day, from 0 (night) to 1 (day).
+ * The sun comes up between 5:30 and 8:00 and goes down between 18:30 and 21:00.
+ */
+const daylight = (hour: number) => THREE.MathUtils.clamp(Math.min((hour - 5.5) / 2.5, (21 - hour) / 2.5), 0, 1)
+const SKY_NIGHT = new THREE.Color(0x0b0d12)
+const SKY_DAY = new THREE.Color(0x1b1e24)
+const SUN_LOW = new THREE.Color(0xff9a5a)
+const SUN_HIGH = new THREE.Color(0xfff2dd)
+/** ?hour=22 in the address shows the office at that hour, to look at the night lighting. */
+const fixedHour = Number(new URLSearchParams(location.search).get('hour') ?? NaN)
+
 /** How solid a wall is when it stands between the camera and the rooms. */
 const WALL_FADED = 0.12
 
@@ -121,7 +133,8 @@ export async function createOfficeScene(
   const models: Models | null = await loadModels().catch(() => null)
 
   const scene = new THREE.Scene()
-  scene.background = new THREE.Color(0x1b1e24)
+  const sky = new THREE.Color()
+  scene.background = sky
 
   const renderer = new THREE.WebGLRenderer({ antialias: true })
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
@@ -151,7 +164,12 @@ export async function createOfficeScene(
   controls.maxPolarAngle = Math.PI * 0.44 // never look from below the floor
   controls.enableDamping = true
 
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x8890a0, 1.6))
+  const ambient = new THREE.HemisphereLight(0xffffff, 0x8890a0, 1.6)
+  scene.add(ambient)
+  // A lamp above the lounge for the evening. Every room has its own.
+  const loungeLamp = new THREE.PointLight(0xffd9a0, 0, 14, 1.5)
+  loungeLamp.position.set(PLAZA.x, 2.8, PLAZA.z)
+  scene.add(loungeLamp)
   // The sun follows the camera target, so the shadows stay sharp in the room that is in view.
   const sun = new THREE.DirectionalLight(0xfff2dd, 1.8)
   sun.castShadow = true
@@ -348,6 +366,16 @@ export async function createOfficeScene(
       camera.updateProjectionMatrix()
     }
     controls.update()
+
+    // The light follows the clock: less sun and a darker sky toward the night, and the lamps come on.
+    const now = new Date()
+    const day = daylight(Number.isNaN(fixedHour) ? now.getHours() + now.getMinutes() / 60 : fixedHour)
+    sky.lerpColors(SKY_NIGHT, SKY_DAY, day)
+    sun.intensity = 1.8 * day
+    sun.color.lerpColors(SUN_LOW, SUN_HIGH, day)
+    ambient.intensity = 0.45 + 1.15 * day
+    loungeLamp.intensity = (1 - day) * 14
+    for (const { room } of rooms.values()) room.setLamp(1 - day)
 
     // A wall fades when the camera looks at the rooms from behind it.
     const ease = Math.min(1, dt * 8)

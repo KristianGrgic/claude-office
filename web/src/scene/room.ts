@@ -2,10 +2,13 @@ import * as THREE from 'three'
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 import { BOSS, newAgent, type SessionState } from '../../../shared/state.ts'
 import { formatTokens, totalTokens } from '../format.ts'
-import { createCharacter } from './character.ts'
+import { createBoss } from './boss.ts'
 import { createEmployee, type Employee, type Hall } from './employee.ts'
 import type { FurnitureName, Models } from './models.ts'
-import { BOSS_DESK, BOSS_OFFICE, BOSS_SEAT, DESKS, DESK_ORDER, DOOR, FRONT_DESKS, GRID_H, GRID_W, STATIONS, cellCenter, type Cell } from './layout.ts'
+import {
+  BOSS_DESK, BOSS_OFFICE, BOSS_SEAT, DESKS, DESK_ORDER, DOOR, FRONT_DESKS, GRID_H, GRID_W,
+  MEETING_SPOTS, MEETING_TABLE, STATIONS, cellCenter, type Cell,
+} from './layout.ts'
 
 /** One office: the room of one session, with its boss and its workers. */
 export interface Room {
@@ -15,6 +18,8 @@ export interface Room {
   sync(session: SessionState | undefined): void
   /** Stores what an agent says to the boss when it is done. Call before the sync that removes it. */
   report(agentId: string, text: string): void
+  /** Sets how bright the room's lamp is, 0 (day) to 1 (night). */
+  setLamp(amount: number): void
   /** Sets how solid the left and the back wall are, 0..1. The building fades a wall that hides the room. */
   fadeWalls(left: number, back: number): void
   tick(time: number, dt: number): void
@@ -25,6 +30,8 @@ export const WALL_H = 2.2
 export const WALL_T = 0.15
 /** The chair is a little larger than the kit's scale, so the chunky characters fit between the armrests. */
 const CHAIR_SCALE = 1.1
+/** Workers that start within this time of each other are one batch. It is shorter than the walk from the entrance. */
+const BATCH_MS = 4000
 const X0 = -GRID_W / 2
 const Z0 = -GRID_H / 2
 
@@ -104,6 +111,23 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
   globe.position.set(X0 + 0.4, 1.12, globeCell.z)
   globe.castShadow = true
   group.add(globe)
+
+  // The whiteboard in the boss office, and the standing table where workers that start together meet.
+  box(1.7, 1.1, 0.04, 0x4a5261, X0 + 4, 1.3, Z0 + 0.02)
+  box(1.6, 1, 0.04, 0xffffff, X0 + 4, 1.3, Z0 + 0.04)
+  const tableX = (cellCenter(MEETING_TABLE[0]).x + cellCenter(MEETING_TABLE[1]).x) / 2
+  const tableZ = cellCenter(MEETING_TABLE[0]).z + 0.2 // clear of the desks behind it
+  if (models) put('tableRound', tableX, 0, tableZ, 0, 1, 0.8)
+  else box(1, 0.8, 0.8, 0xb89a72, tableX, 0.4, tableZ)
+  // A sheet on the boss desk: the last report. It lies there for a moment.
+  const bossDesk = cellCenter(BOSS_DESK)
+  const report = box(0.3, 0.02, 0.4, 0xffffff, bossDesk.x + 0.7, 0.78, bossDesk.z - 0.05)
+  report.visible = false
+  let reportTimer: ReturnType<typeof setTimeout> | undefined
+  // A warm lamp for the evening and the night.
+  const lamp = new THREE.PointLight(0xffd9a0, 0, 16, 1.5)
+  lamp.position.set(0, 2.8, 0)
+  group.add(lamp)
 
   /** A desk with a monitor, and a chair at the seat cell behind it. */
   function desk(deskCell: Cell, seatCell: Cell, width: number, color: number) {
@@ -187,14 +211,37 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
   signObject.center.set(0.5, -0.4)
   group.add(signObject)
 
-  const boss = createCharacter(true, models, () => onSelect(BOSS))
-  boss.sitAt(BOSS_SEAT)
-  group.add(boss.group)
+  const boss = createBoss(models, () => onSelect(BOSS))
+  group.add(boss.character.group)
 
   const employees = new Map<string, Employee>() // agents that are present
   const leaving = new Set<Employee>() // done agents on their way out
   const reports = new Map<string, string>()
   let first = true
+  let births: number[] = [] // when the last workers walked in
+  const meetingTaken = new Set<number>()
+
+  /** What a new worker needs from the room. */
+  function lifeFor(born: number) {
+    return {
+      onReport() {
+        boss.read()
+        report.visible = true
+        clearTimeout(reportTimer)
+        reportTimer = setTimeout(() => (report.visible = false), 6000)
+      },
+      joinMeeting() {
+        // A meeting needs at least two workers that started within a few seconds of each other.
+        if (births.filter((t) => Math.abs(t - born) < BATCH_MS).length < 2) return null
+        const index = MEETING_SPOTS.findIndex((_, i) => !meetingTaken.has(i))
+        if (index < 0) return null
+        meetingTaken.add(index)
+        const cell = MEETING_SPOTS[index]
+        const p = cellCenter(cell)
+        return { cell, face: Math.atan2(tableX - p.x, tableZ - p.z), leave: () => meetingTaken.delete(index) }
+      },
+    }
+  }
 
   function remove(employee: Employee) {
     group.remove(employee.character.group)
@@ -232,7 +279,12 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
         const taken = new Set([...employees.values(), ...leaving].map((e) => e.desk))
         const free = DESK_ORDER.find((index) => !taken.has(index))
         if (free === undefined) continue // more agents than desks: not shown
-        employee = createEmployee(free, instant, models, () => onSelect(id), hall)
+        const born = performance.now()
+        if (!instant) {
+          births = [...births.filter((t) => born - t < BATCH_MS), born]
+          boss.visit(free)
+        }
+        employee = createEmployee(free, instant, models, () => onSelect(id), hall, lifeFor(born))
         group.add(employee.character.group)
         employees.set(id, employee)
       }
@@ -245,6 +297,9 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     group,
     sync,
     report: (agentId, text) => reports.set(agentId, text),
+    setLamp(amount) {
+      lamp.intensity = amount * 14
+    },
     fadeWalls(left, back) {
       leftWall.opacity = left
       backWall.opacity = back
@@ -255,7 +310,7 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
         boardTime = time
         drawBoard()
       }
-      boss.tick(time, dt)
+      boss.character.tick(time, dt)
       globe.rotation.y = time * 0.5
       rackLights.forEach((light, row) => (light.visible = Math.sin(time * 3 + row * 1.7) > -0.3))
       for (const employee of [...employees.values(), ...leaving]) employee.character.tick(time, dt)
@@ -263,6 +318,7 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     dispose() {
       for (const employee of [...employees.values(), ...leaving]) employee.dispose()
       boss.dispose()
+      clearTimeout(reportTimer)
       sign.remove()
       boardTexture.dispose()
       group.traverse((object) => {

@@ -22,7 +22,16 @@ export interface Hall {
   toCoffee(): { route: Cell[]; face: number; sit: boolean; release(): void } | null
 }
 
+/** What an employee needs from its room. */
+export interface RoomLife {
+  /** The worker has handed its report to the boss. */
+  onReport(): void
+  /** Gives a place at the meeting table when other workers started at the same time. Call leave when done. */
+  joinMeeting(): { cell: Cell; face: number; leave(): void } | null
+}
+
 const REPORT_SECONDS = 2.2
+const MEET_SECONDS = 4
 /** A worker that has used no tool for this long takes a coffee break. */
 const BREAK_AFTER_MS = 20_000
 
@@ -45,6 +54,7 @@ export function createEmployee(
   models: Models | null,
   onClick: () => void,
   hall: Hall,
+  room: RoomLife,
 ): Employee {
   const character = createCharacter(false, models, onClick)
   const seat = DESKS[desk].seat
@@ -61,6 +71,8 @@ export function createEmployee(
   let place: Place = 'desk'
   let last: AgentState | undefined
   let reportTimer: ReturnType<typeof setTimeout> | undefined
+  let meetTimer: ReturnType<typeof setTimeout> | undefined
+  let meeting: ReturnType<RoomLife['joinMeeting']> = null
   let breakTimer: ReturnType<typeof setTimeout> | undefined
   // A finish that arrived during a walk that must not be interrupted. It runs when that walk ends.
   let pending: (() => void) | undefined
@@ -167,8 +179,11 @@ export function createEmployee(
     phase = 'report'
     character.act(null)
     character.say('')
+    character.carry(true)
     character.walk(way, () => {
       character.group.rotation.y = Math.PI // face the boss
+      character.carry(false)
+      room.onReport()
       character.say(report || 'Done')
       reportTimer = setTimeout(() => {
         phase = 'leave'
@@ -183,7 +198,19 @@ export function createEmployee(
   } else {
     phase = 'enter'
     character.standAt(hall.fromEntrance[0])
-    character.walk([...hall.fromEntrance.slice(1), DOOR, ...findPath(DOOR, seat)], settle)
+    character.walk([...hall.fromEntrance.slice(1), DOOR], () => {
+      meeting = room.joinMeeting()
+      if (!meeting) return character.walk(findPath(DOOR, seat), settle)
+      const { cell, face } = meeting
+      character.walk(findPath(DOOR, cell), () => {
+        character.group.rotation.y = face
+        meetTimer = setTimeout(() => {
+          meeting?.leave()
+          meeting = null
+          character.walk(findPath(cell, seat), settle)
+        }, MEET_SECONDS * 1000)
+      })
+    })
   }
 
   return {
@@ -195,6 +222,8 @@ export function createEmployee(
     dispose() {
       clearTimeout(reportTimer)
       clearTimeout(breakTimer)
+      clearTimeout(meetTimer)
+      meeting?.leave()
       coffee?.release()
       character.dispose()
     },

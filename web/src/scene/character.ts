@@ -31,6 +31,8 @@ export interface Character {
   update(agent: AgentState): void
   /** Shows fixed bubble text until called with null. */
   say(text: string | null): void
+  /** Shows or hides a sheet of paper in the character's hand. */
+  carry(on: boolean): void
   /** A short name tag shows the role only, without the model. */
   shortTag(on: boolean): void
   /** Sits on the chair at a cell. With sofaFace: sits relaxed on a sofa seat and faces that direction. */
@@ -134,6 +136,12 @@ export function createCharacter(isBoss: boolean, models: Models | null, onClick:
   hitBox.userData.onClick = onClick
   group.add(hitBox)
   if (isBoss) group.scale.setScalar(1.15)
+  // The report a worker carries to the boss.
+  const paper = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.32, 0.02), new THREE.MeshLambertMaterial({ color: 0xffffff }))
+  paper.position.set(0.2, 0.62, 0.3)
+  paper.rotation.x = -0.5
+  paper.visible = false
+  group.add(paper)
 
   const element = document.createElement('div')
   element.className = 'character'
@@ -224,6 +232,9 @@ export function createCharacter(isBoss: boolean, models: Models | null, onClick:
       fixedText = text
       showBubble()
     },
+    carry(on) {
+      paper.visible = on
+    },
     shortTag(on) {
       short = on
       showTag()
@@ -289,6 +300,8 @@ export function createCharacter(isBoss: boolean, models: Models | null, onClick:
       body!.animate(walking ? 'walk' : seated ? 'sit' : (standClip ?? 'idle'), gesture, time, dt)
     },
     dispose() {
+      paper.geometry.dispose()
+      paper.material.dispose()
       element.remove()
     },
   }
