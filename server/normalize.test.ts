@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { applyEvent, type OfficeState } from '../shared/state.ts'
 import { createNormalizer, roleFor } from './normalize.ts'
 
 const S = { session_id: 's1' }
@@ -125,4 +126,25 @@ test('a foreground agent is done when its spawn call returns completed', () => {
     tool_response: { status: 'completed', agentId: 'w1' },
   })
   assert.deepEqual(out.map((e) => e.kind), ['tool_end', 'agent_spawn', 'agent_done'])
+})
+
+test('a failed tool call is counted and marked, a stopped one is not', () => {
+  const n = createNormalizer()
+  const state: OfficeState = {}
+  const feed = (raw: object) => n({ ...S, ...raw }).forEach((e) => applyEvent(state, e))
+  const call = (id: string, tool_name: string, tool_input: object) => ({ tool_name, tool_use_id: id, tool_input })
+
+  feed({ hook_event_name: 'PreToolUse', ...call('t1', 'Read', { file_path: '/repo/src/a.ts' }) })
+  feed({ hook_event_name: 'PostToolUse', ...call('t1', 'Read', {}) })
+  feed({ hook_event_name: 'PreToolUse', ...call('t2', 'Edit', { file_path: '/repo/src/a.ts' }) })
+  feed({ hook_event_name: 'PostToolUseFailure', ...call('t2', 'Edit', {}), error: 'String to replace not found' })
+  feed({ hook_event_name: 'PreToolUse', ...call('t3', 'Bash', { command: 'sleep 99' }) })
+  feed({ hook_event_name: 'PostToolUseFailure', ...call('t3', 'Bash', {}), error: 'Interrupted', is_interrupt: true })
+
+  const boss = state.s1.agents.boss
+  assert.equal(boss.errors, 1)
+  assert.equal(state.s1.errors, 1)
+  assert.deepEqual(boss.history.map((c) => c.error), [undefined, 'String to replace not found', undefined])
+  assert.deepEqual(boss.files, [{ name: 'a.ts', edited: true }])
+  assert.equal(boss.tool, null)
 })

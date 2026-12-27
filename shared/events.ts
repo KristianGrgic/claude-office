@@ -6,6 +6,7 @@ export type EventKind =
   | 'agent_spawn'
   | 'tool_start'
   | 'tool_end'
+  | 'tool_fail'
   | 'agent_done'
   | 'waiting_for_user'
   | 'turn_end'
@@ -26,6 +27,9 @@ export interface OfficeEvent {
   kind: EventKind
   tool: string | null
   toolUseId: string | null
+  /** The file a tool call works on: the file name only. */
+  file: string | null
+  /** For tool_fail: the start of the error text. */
   summary: string
   ts: number
 }

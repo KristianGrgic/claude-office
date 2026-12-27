@@ -4,8 +4,17 @@ export const BOSS = 'boss'
 
 export interface ToolCall {
   tool: string
+  toolUseId: string | null
   summary: string
   ts: number
+  /** The start of the error text, when the call failed. */
+  error?: string
+}
+
+/** A file an agent has worked on. edited = changed, not only read. */
+export interface TouchedFile {
+  name: string
+  edited: boolean
 }
 
 export interface AgentState {
@@ -24,15 +33,23 @@ export interface AgentState {
   startedAt: number
   /** The last tool calls, oldest first. */
   history: ToolCall[]
+  /** The last files the agent worked on, oldest first. */
+  files: TouchedFile[]
+  /** How many tool calls failed. */
+  errors: number
 }
 
-export const HISTORY_MAX = 10
+export const HISTORY_MAX = 25
+export const FILES_MAX = 20
+const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 
 export interface SessionState {
   sessionId: string
   project: string | null
   /** Keyed by agentId, the orchestrator under BOSS */
   agents: Record<string, AgentState>
+  /** How many tool calls failed in the session, including those of agents that have left. */
+  errors: number
 }
 
 export type OfficeState = Record<string, SessionState>
@@ -51,6 +68,8 @@ export function newAgent(agentId: string | null, ts: number): AgentState {
     task: '',
     startedAt: ts,
     history: [],
+    files: [],
+    errors: 0,
   }
 }
 
@@ -60,7 +79,7 @@ export function applyEvent(state: OfficeState, e: OfficeEvent): void {
     delete state[e.sessionId]
     return
   }
-  const session = (state[e.sessionId] ??= { sessionId: e.sessionId, project: null, agents: {} })
+  const session = (state[e.sessionId] ??= { sessionId: e.sessionId, project: null, agents: {}, errors: 0 })
   session.project = e.project ?? session.project
   session.agents[BOSS] ??= newAgent(null, e.ts)
 
@@ -98,9 +117,20 @@ export function applyEvent(state: OfficeState, e: OfficeEvent): void {
       agent.status = 'working'
       agent.tool = e.tool
       agent.summary = e.summary
-      agent.history.push({ tool: e.tool ?? '', summary: e.summary, ts: e.ts })
+      agent.history.push({ tool: e.tool ?? '', toolUseId: e.toolUseId, summary: e.summary, ts: e.ts })
       if (agent.history.length > HISTORY_MAX) agent.history.shift()
+      if (e.file) {
+        const edited = EDIT_TOOLS.has(e.tool ?? '') || agent.files.some((f) => f.name === e.file && f.edited)
+        agent.files = [...agent.files.filter((f) => f.name !== e.file), { name: e.file, edited }].slice(-FILES_MAX)
+      }
       break
+    case 'tool_fail': {
+      agent.errors++
+      session.errors++
+      const call = [...agent.history].reverse().find((c) => c.toolUseId === e.toolUseId)
+      if (call) call.error = e.summary || 'Failed'
+    }
+    // falls through
     case 'tool_end':
       agent.status = 'working'
       agent.tool = null

@@ -95,6 +95,7 @@ export function createNormalizer() {
         kind,
         tool: null,
         toolUseId: null,
+        file: null,
         summary: '',
         ts,
         ...extra,
@@ -146,13 +147,17 @@ export function createNormalizer() {
         if (ASK_TOOLS.has(tool)) {
           return [make('waiting_for_user', agentId, { tool, toolUseId, summary: 'Waiting for your answer' })]
         }
-        return [make('tool_start', agentId, { tool, toolUseId, summary: toolSummary(tool, input) })]
+        const path = input.file_path ?? input.notebook_path
+        const file = typeof path === 'string' ? basename(path) : null
+        return [make('tool_start', agentId, { tool, toolUseId, file, summary: toolSummary(tool, input) })]
       }
 
       case 'PostToolUse':
       case 'PostToolUseFailure': {
         if (!tool) return []
-        const out = [make('tool_end', agentId, { tool, toolUseId })]
+        // A call that the user stopped is not an error.
+        const failed = event === 'PostToolUseFailure' && !raw.is_interrupt
+        const out = [make(failed ? 'tool_fail' : 'tool_end', agentId, { tool, toolUseId, summary: failed ? clip(raw.error) : '' })]
         const spawn = toolUseId ? spawns.get(toolUseId) : undefined
         if (spawn && toolUseId) {
           spawns.delete(toolUseId)

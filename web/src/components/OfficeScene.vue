@@ -74,6 +74,7 @@ onBeforeUnmount(() => {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
 .bubble.hidden { display: none; }
+.bubble.failed { background: #e05656; color: #fff; }
 .tag {
   font: 600 11px system-ui, sans-serif;
   padding: 2px 7px;

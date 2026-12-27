@@ -21,6 +21,8 @@ const WALK_SPEED = 3.5 // cells per second
 /** A sofa seat is this much lower than a desk chair. */
 const SOFA_LOWER = 0.16
 const FADE = 0.2 // seconds between two animations
+/** How long a character shakes its head and shows the error after a failed tool call. */
+const FAIL_SECONDS = 3
 
 export interface Character {
   group: THREE.Group
@@ -154,6 +156,9 @@ export function createCharacter(isBoss: boolean, models: Models | null, onClick:
   let tagName = ''
   let tagModel = ''
   let short = false
+  let seenErrors: number | undefined // undefined until the first update: old errors cause no reaction
+  let failText = ''
+  let failLeft = 0 // seconds
   let fixedText: string | null = null
   let path: { x: number; z: number }[] = []
   let onArrive: (() => void) | undefined
@@ -172,9 +177,9 @@ export function createCharacter(isBoss: boolean, models: Models | null, onClick:
   setLook(isBoss ? BOSS : DEFAULT)
 
   function showBubble() {
-    const text = fixedText ?? stateText
+    const text = failLeft > 0 ? failText : (fixedText ?? stateText)
     bubble.textContent = text
-    bubble.className = text ? 'bubble' : 'bubble hidden'
+    bubble.className = text ? (failLeft > 0 ? 'bubble failed' : 'bubble') : 'bubble hidden'
   }
   showBubble()
 
@@ -200,6 +205,12 @@ export function createCharacter(isBoss: boolean, models: Models | null, onClick:
       waiting = agent.status === 'waiting'
       if (!isBoss) setLook(ROLES[agent.role ?? ''] ?? DEFAULT)
       stateText = bubbleText(agent)
+      if (seenErrors !== undefined && agent.errors > seenErrors) {
+        const call = [...agent.history].reverse().find((c) => c.error)
+        failText = `✕ ${call?.tool.split('__').pop() ?? 'Tool'} failed`
+        failLeft = FAIL_SECONDS
+      }
+      seenErrors = agent.errors
       showBubble()
     },
     say(text) {
@@ -258,6 +269,12 @@ export function createCharacter(isBoss: boolean, models: Models | null, onClick:
         }
       }
       const walking = path.length > 0
+      // After a failed tool call the character shakes its head for a moment.
+      if (failLeft > 0) {
+        failLeft -= dt
+        body!.object.rotation.y = failLeft > 0 ? Math.sin(time * 16) * 0.35 : 0
+        if (failLeft <= 0) showBubble()
+      }
       // A working character at its desk bobs a little.
       const atDesk = seated && !onSofa
       group.position.y = !seated ? 0 : onSofa ? body!.seatedY - SOFA_LOWER : body!.seatedY + (working ? Math.abs(Math.sin(time * 6 + phase)) * 0.04 : 0)

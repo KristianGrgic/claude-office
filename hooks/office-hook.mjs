@@ -15,6 +15,7 @@ try {
   } else {
     delete payload.tool_response
   }
+  if (typeof payload.error === 'string') payload.error = payload.error.slice(0, 200)
   await fetch(URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

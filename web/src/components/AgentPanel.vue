@@ -32,11 +32,24 @@ const shortTool = (tool: string) => tool.split('__').pop()
       <p>{{ agent.task || 'No task recorded' }}</p>
       <h3>{{ agent.agentId ? 'In the office for' : 'Current turn' }}</h3>
       <p>{{ duration(agent.startedAt) }}</p>
+      <template v-if="agent.errors">
+        <h3>Failed tool calls</h3>
+        <p class="failed">{{ agent.errors }}</p>
+      </template>
+      <template v-if="agent.files.length">
+        <h3>Files</h3>
+        <ul>
+          <li v-for="file in [...agent.files].reverse()" :key="file.name">
+            {{ file.name }} <small v-if="file.edited">edited</small>
+          </li>
+        </ul>
+      </template>
       <h3>Last tool calls</h3>
       <p v-if="!agent.history.length">None yet</p>
       <ol>
-        <li v-for="call in [...agent.history].reverse()" :key="call.ts + call.tool">
+        <li v-for="call in [...agent.history].reverse()" :key="call.ts + call.tool" :class="{ failed: call.error }">
           <b>{{ shortTool(call.tool) }}</b> {{ call.summary }}
+          <small v-if="call.error">✕ {{ call.error }}</small>
           <small>{{ duration(call.ts) }} ago</small>
         </li>
       </ol>
@@ -68,7 +81,10 @@ const shortTool = (tool: string) => tool.split('__').pop()
 .panel .status { color: #6cc070; font-weight: 600; }
 .panel .status.waiting { color: #f0c040; }
 .panel .status.idle { color: #8a8f99; }
-.panel ol { margin: 0; padding: 0; list-style: none; }
+.panel ol, .panel ul { margin: 0; padding: 0; list-style: none; }
+.panel ul li { padding: 2px 0; border: 0; }
+.panel ul li small { display: inline; color: #d99a4f; margin-left: 4px; }
+.panel .failed, .panel li.failed b, .panel li.failed small:first-of-type { color: #e06c6c; }
 .panel li { padding: 5px 0; border-bottom: 1px solid #2c313a; overflow-wrap: anywhere; }
 .panel li small { display: block; color: #8a8f99; font-size: 11px; }
 .panel .close { position: absolute; top: 8px; right: 10px; border: 0; background: none; color: #8a8f99; font-size: 20px; cursor: pointer; }
