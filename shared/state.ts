@@ -61,6 +61,8 @@ export interface SessionState {
   errors: number
   /** Token counts per agent key. An entry stays when its agent leaves, so the session total stays complete. */
   usage: Record<string, Usage>
+  /** The role of each worker that has left, by agent key. It gives the worker's usage entry a name. */
+  left: Record<string, string>
 }
 
 export type OfficeState = Record<string, SessionState>
@@ -97,6 +99,10 @@ export function applyUsage(state: OfficeState, sessionId: string, key: string, u
   if (session) session.usage[key] = usage
 }
 
+/** The name to show for an agent: boss, or else its role. */
+export const agentName = (key: string, agent: AgentState) =>
+  key === BOSS ? 'Boss' : (agent.role ?? agent.agentType ?? 'Agent')
+
 /** The name to show for a session: its title, or else its project folder. */
 export const sessionName = (session: SessionState) => session.title ?? session.project ?? 'session'
 
@@ -106,12 +112,13 @@ export function applyEvent(state: OfficeState, e: OfficeEvent): void {
     delete state[e.sessionId]
     return
   }
-  const session = (state[e.sessionId] ??= { sessionId: e.sessionId, project: null, title: null, agents: {}, errors: 0, usage: {} })
+  const session = (state[e.sessionId] ??= { sessionId: e.sessionId, project: null, title: null, agents: {}, errors: 0, usage: {}, left: {} })
   session.project = e.project ?? session.project
   session.agents[BOSS] ??= newAgent(null, e.ts)
 
   const key = e.agentId ?? BOSS
   if (e.kind === 'agent_done') {
+    if (session.agents[key]) session.left[key] = agentName(key, session.agents[key])
     delete session.agents[key]
     return
   }

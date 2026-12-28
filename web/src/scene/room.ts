@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
-import { BOSS, newAgent, sessionName, type SessionState } from '../../../shared/state.ts'
+import { BOSS, agentName, newAgent, sessionName, type SessionState } from '../../../shared/state.ts'
 import { now } from '../clock.ts'
 import { formatTokens, totalTokens } from '../format.ts'
 import { createBoss } from './boss.ts'
@@ -202,14 +202,25 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     row(26, shown ? 'WHO' : 'NO SESSION', shown ? 'TOKENS' : '', shown ? 'TIME' : '', '#8a8f99', 22)
     if (shown) {
       const minutes = (from: number) => `${Math.max(0, Math.round((now() - from) / 60_000))}m`
-      const agents = Object.entries(shown.agents)
-      // The rows shrink when there are many workers. The last row is the session total, with workers that left.
-      const step = Math.min(46, (h - 52 - 56) / agents.length)
-      agents.forEach(([key, agent], index) => {
-        const name = key === BOSS ? 'Boss' : (agent.role ?? agent.agentType ?? 'Agent')
-        const usage = shown!.usage[key]
-        row(52 + step * (index + 0.5), name, usage ? formatTokens(totalTokens(usage)) : '–', minutes(agent.startedAt), '#e6e6e6', step * 0.72)
-      })
+      const { agents, usage, left } = shown
+      const rows = Object.entries(agents).map(([key, agent]) => ({
+        name: agentName(key, agent),
+        tokens: usage[key] ? formatTokens(totalTokens(usage[key])) : '–',
+        time: minutes(agent.startedAt),
+        color: '#e6e6e6',
+      }))
+      // Workers that left: one row per role, the role that spent the most first.
+      const gone = new Map<string, { count: number; tokens: number }>()
+      for (const [key, role] of Object.entries(left)) {
+        const group = gone.get(role) ?? { count: 0, tokens: 0 }
+        gone.set(role, { count: group.count + 1, tokens: group.tokens + totalTokens(usage[key]) })
+      }
+      for (const [role, group] of [...gone].sort((a, b) => b[1].tokens - a[1].tokens)) {
+        rows.push({ name: `${role} ×${group.count}`, tokens: formatTokens(group.tokens), time: 'left', color: '#8a8f99' })
+      }
+      // The rows shrink when there are many. The last row is the session total.
+      const step = Math.min(46, (h - 52 - 56) / rows.length)
+      rows.forEach(({ name, tokens, time, color }, index) => row(52 + step * (index + 0.5), name, tokens, time, color, step * 0.72))
       const total = Object.values(shown.usage).reduce((sum, usage) => sum + totalTokens(usage), 0)
       ctx.fillStyle = '#3a404c'
       ctx.fillRect(20, h - 56, w - 40, 2)
