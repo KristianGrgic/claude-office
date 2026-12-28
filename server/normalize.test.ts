@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { applyEvent, type OfficeState } from '../shared/state.ts'
-import { createNormalizer, roleFor } from './normalize.ts'
+import { createNormalizer, projectOf, roleFor } from './normalize.ts'
 
 const S = { session_id: 's1' }
 const spawnCall = (id: string, description: string, type = 'general-purpose', model = 'opus') => ({
@@ -147,4 +147,9 @@ test('a failed tool call is counted and marked, a stopped one is not', () => {
   assert.deepEqual(boss.history.map((c) => c.error), [undefined, 'String to replace not found', undefined])
   assert.deepEqual(boss.files, [{ name: 'a.ts', edited: true }])
   assert.equal(boss.tool, null)
+})
+
+test('a worktree session belongs to its project', () => {
+  assert.equal(projectOf('/Users/demo/Projects/shop'), 'shop')
+  assert.equal(projectOf('/Users/demo/Projects/shop/.claude/worktrees/brave-hopper-1a2b3c'), 'shop')
 })

@@ -102,6 +102,9 @@ onBeforeUnmount(() => {
   border: 1px solid #6c7cff;
   color: #e6e6e6;
   white-space: nowrap;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   pointer-events: auto;
   cursor: pointer;
 }

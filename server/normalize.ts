@@ -52,6 +52,11 @@ export function roleFor(description: string, agentType: string | null): string |
   return agentType
 }
 
+/** The project folder of a working directory. A git worktree of the desktop app counts as its project. */
+export function projectOf(cwd: string): string {
+  return basename(cwd.split('/.claude/worktrees/')[0])
+}
+
 function toolSummary(tool: string, input: Raw): string {
   if (input.description) return clip(input.description)
   if (input.file_path) return clip(basename(String(input.file_path)))
@@ -86,7 +91,7 @@ export function createNormalizer() {
       const known = id ? agents.get(id) : undefined
       return {
         sessionId,
-        project: typeof raw.cwd === 'string' ? basename(raw.cwd) : null,
+        project: typeof raw.cwd === 'string' ? projectOf(raw.cwd) : null,
         agentId: id,
         parentAgentId: known?.parentAgentId ?? null,
         agentType: known?.agentType ?? null,

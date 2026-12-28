@@ -22,9 +22,10 @@ function publish(message: Logged) {
   broadcast(message)
 }
 
-const trackUsage = createUsageReader((sessionId, agentId, usage) => {
-  publish({ type: 'usage', sessionId, key: agentId ?? BOSS, usage, ts: Date.now() })
-})
+const trackUsage = createUsageReader(
+  (sessionId, agentId, usage) => publish({ type: 'usage', sessionId, key: agentId ?? BOSS, usage, ts: Date.now() }),
+  (sessionId, title) => publish({ type: 'title', sessionId, title, ts: Date.now() }),
+)
 
 /** Other websites must not read events or post fake ones through the user's browser. */
 function isLocalOrigin(origin: string | undefined): boolean {

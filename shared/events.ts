@@ -43,6 +43,7 @@ export type ServerMessage =
 export type Logged =
   | { type: 'event'; event: OfficeEvent; ts: number }
   | { type: 'usage'; sessionId: string; key: string; usage: import('./state.ts').Usage; ts: number }
+  | { type: 'title'; sessionId: string; title: string; ts: number }
 
 /** What the page asks the server for over the socket. */
 export type ClientRequest = 'history' | 'snapshot'

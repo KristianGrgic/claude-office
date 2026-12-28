@@ -16,3 +16,14 @@ test('token counts: the last copy of an answer counts, cache reads and half line
   assert.equal(addLines(tally, text + half), text.length)
   assert.deepEqual(tally.total, { input: 107, output: 47 })
 })
+
+test('session title: a title set by hand wins over a generated one, the newest of a kind counts', () => {
+  const tally = newTally()
+  const entry = (fields: object) => JSON.stringify(fields) + '\n'
+  addLines(tally, entry({ type: 'ai-title', aiTitle: 'Debug the export' }))
+  assert.equal(tally.title, 'Debug the export')
+  addLines(tally, entry({ type: 'custom-title', customTitle: 'Invoice export' }) + entry({ type: 'ai-title', aiTitle: 'Later guess' }))
+  assert.equal(tally.title, 'Invoice export')
+  addLines(tally, entry({ type: 'ai-title', aiTitle: 'Another guess' }))
+  assert.equal(tally.title, 'Invoice export')
+})

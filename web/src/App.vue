@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BOSS, type SessionState } from '../../shared/state.ts'
+import { BOSS, sessionName, type SessionState } from '../../shared/state.ts'
 import { alertsOn, toggleAlerts } from './alerts.ts'
 import AgentPanel from './components/AgentPanel.vue'
 import OfficeScene from './components/OfficeScene.vue'
@@ -27,10 +27,10 @@ const isIdle = (session: SessionState) => workers(session) === 0 && session.agen
         v-for="session in office"
         :key="session.sessionId"
         :class="{ selected: session.sessionId === selectedId, waiting: isWaiting(session), idle: isIdle(session) }"
-        :title="session.sessionId"
+        :title="`${session.project ?? 'No project'} · ${session.sessionId}`"
         @click="((selectedId = session.sessionId), (selectedAgent = null))"
       >
-        {{ isWaiting(session) ? '! ' : '' }}{{ session.project ?? 'session' }}
+        <span class="name">{{ isWaiting(session) ? '! ' : '' }}{{ sessionName(session) }}</span>
         <small>{{ session.sessionId.slice(-4) }} · {{ workers(session) }}</small>
       </button>
     </nav>
@@ -57,7 +57,12 @@ nav button {
   background: #23272f;
   color: #e6e6e6;
   cursor: pointer;
+  display: flex;
+  align-items: baseline;
+  white-space: nowrap;
 }
+/* A long title is cut, so the id and the worker count stay in view. */
+nav button .name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 nav button small { color: #8a8f99; margin-left: 4px; font-weight: 400; }
 nav button.idle { color: #8a8f99; }
 nav button.selected { border-color: #6c7cff; background: #2c3350; }

@@ -12,9 +12,14 @@ export interface Tally {
   /** The counts per API answer. An answer is written to the file several times, the last one counts. */
   byMessage: Map<string, Usage>
   total: Usage
+  /** The session title: the one the user or the app set, or else the generated one. Null = none yet. */
+  title: string | null
+  /** True when the title was set by hand. A generated title does not replace it. */
+  titleSet: boolean
 }
 
-export const newTally = (): Tally => ({ offset: 0, byMessage: new Map(), total: { input: 0, output: 0 } })
+export const newTally = (): Tally => ({ offset: 0, byMessage: new Map(), total: { input: 0, output: 0 }, title: null, titleSet: false })
+const TITLE_MAX = 60
 
 /**
  * Adds the token counts in a piece of transcript text to a tally. Returns how many characters hold complete lines.
@@ -24,6 +29,18 @@ export const newTally = (): Tally => ({ offset: 0, byMessage: new Map(), total: 
 export function addLines(tally: Tally, text: string): number {
   const end = text.lastIndexOf('\n') + 1
   for (const line of text.slice(0, end).split('\n')) {
+    if (line.startsWith('{"type":"custom-title"') || line.startsWith('{"type":"ai-title"')) {
+      try {
+        const entry = JSON.parse(line)
+        // A title that was set by hand wins over a generated one.
+        const title = entry.customTitle ?? (tally.titleSet ? null : entry.aiTitle)
+        if (typeof title === 'string' && title) tally.title = title.slice(0, TITLE_MAX)
+        tally.titleSet ||= typeof entry.customTitle === 'string'
+      } catch {
+        // not a title line after all
+      }
+      continue
+    }
     if (!line.includes('"usage"')) continue
     let message: Raw | undefined
     try {
@@ -78,10 +95,13 @@ async function readMore(path: string, tally: Tally): Promise<boolean> {
 }
 
 /**
- * Watches the transcript files that hook events name, and reports the token counts of the boss and of each
- * sub-agent. Only numbers leave this module. agentId null = the boss.
+ * Watches the transcript files that hook events name. Reports the token counts of the boss and of each
+ * sub-agent, and the title of the session. Nothing else leaves this module. agentId null = the boss.
  */
-export function createUsageReader(onUsage: (sessionId: string, agentId: string | null, usage: Usage) => void) {
+export function createUsageReader(
+  onUsage: (sessionId: string, agentId: string | null, usage: Usage) => void,
+  onTitle: (sessionId: string, title: string) => void,
+) {
   const tallies = new Map<string, Tally>()
   const waiting = new Set<string>() // files with a read scheduled
 
@@ -100,8 +120,10 @@ export function createUsageReader(onUsage: (sessionId: string, agentId: string |
       waiting.delete(path)
       let tally = tallies.get(path)
       if (!tally) tallies.set(path, (tally = newTally()))
+      const title = tally.title
       try {
         if (await readMore(path, tally)) onUsage(sessionId, isAgent ? agentId : null, tally.total)
+        if (!isAgent && tally.title && tally.title !== title) onTitle(sessionId, tally.title)
       } catch {
         // No file yet, or not readable: no token counts for this agent.
       }

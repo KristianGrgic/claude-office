@@ -51,7 +51,10 @@ export interface Usage {
 
 export interface SessionState {
   sessionId: string
+  /** The folder the session works in. For a git worktree: the folder of the project it belongs to. */
   project: string | null
+  /** The session's title from its transcript. Null until the server has read one. */
+  title: string | null
   /** Keyed by agentId, the orchestrator under BOSS */
   agents: Record<string, AgentState>
   /** How many tool calls failed in the session, including those of agents that have left. */
@@ -84,7 +87,8 @@ export function newAgent(agentId: string | null, ts: number): AgentState {
 /** Applies a state-changing message. Mutates state in place. */
 export function applyMessage(state: OfficeState, message: Logged): void {
   if (message.type === 'event') applyEvent(state, message.event)
-  else applyUsage(state, message.sessionId, message.key, message.usage)
+  else if (message.type === 'usage') applyUsage(state, message.sessionId, message.key, message.usage)
+  else if (state[message.sessionId]) state[message.sessionId].title = message.title
 }
 
 /** Stores the token counts of an agent. Mutates state in place, like applyEvent. */
@@ -93,13 +97,16 @@ export function applyUsage(state: OfficeState, sessionId: string, key: string, u
   if (session) session.usage[key] = usage
 }
 
+/** The name to show for a session: its title, or else its project folder. */
+export const sessionName = (session: SessionState) => session.title ?? session.project ?? 'session'
+
 /** Mutates state in place. Used by the server (snapshot) and the browser (live). */
 export function applyEvent(state: OfficeState, e: OfficeEvent): void {
   if (e.kind === 'session_end') {
     delete state[e.sessionId]
     return
   }
-  const session = (state[e.sessionId] ??= { sessionId: e.sessionId, project: null, agents: {}, errors: 0, usage: {} })
+  const session = (state[e.sessionId] ??= { sessionId: e.sessionId, project: null, title: null, agents: {}, errors: 0, usage: {} })
   session.project = e.project ?? session.project
   session.agents[BOSS] ??= newAgent(null, e.ts)
 

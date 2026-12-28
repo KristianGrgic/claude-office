@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
-import { BOSS, newAgent, type SessionState } from '../../../shared/state.ts'
+import { BOSS, newAgent, sessionName, type SessionState } from '../../../shared/state.ts'
 import { now } from '../clock.ts'
 import { formatTokens, totalTokens } from '../format.ts'
 import { createBoss } from './boss.ts'
@@ -260,7 +260,7 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     const waiting = Object.values(agents).some((agent) => agent.status === 'waiting')
     sign.className = `sign${waiting ? ' waiting' : ''}`
     const errors = session?.errors ? ` · ✕ ${session.errors}` : ''
-    sign.textContent = session ? `${waiting ? '! ' : ''}${session.project ?? 'session'} · ${session.sessionId.slice(-4)}${errors}` : 'No active sessions'
+    sign.textContent = session ? `${waiting ? '! ' : ''}${sessionName(session)}${errors}` : 'No active sessions'
 
     boss.update(agents[BOSS] ?? newAgent(null, 0))
     for (const [id, employee] of employees) {
