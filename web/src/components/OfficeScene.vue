@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { createOfficeScene, type OfficeScene } from '../scene/office.ts'
+import { bought } from '../shop.ts'
 import { jumps, office, onOfficeEvent, selectedAgent, selectedId } from '../store.ts'
 
 const container = ref<HTMLElement>()
@@ -26,7 +27,7 @@ onMounted(async () => {
   stopWatches.push(
     // A jump in time: rebuild the rooms before the new state arrives, so nobody walks to catch up.
     watch(jumps, () => scene?.reset(), { flush: 'sync' }),
-    watch(office, () => scene?.sync(office), { deep: true, immediate: true }),
+    watch([office, bought], () => scene?.sync(office, bought), { deep: true, immediate: true }),
     watch(selectedId, (id) => scene?.focus(id), { immediate: true, flush: 'post' }),
   )
 })

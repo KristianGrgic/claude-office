@@ -44,7 +44,7 @@ export const MEETING_SPOTS: Cell[] = [
   { x: 7, z: 2 }, { x: 10, z: 2 }, { x: 9, z: 3 }, { x: 8, z: 1 }, { x: 7, z: 3 }, { x: 10, z: 1 },
 ]
 
-/** A statue stands here once a session has earned its last trophy. Nobody walks through the cell, with or without it. */
+/** A statue stands here once a session has bought it in the shop. Nobody walks through the cell, with or without it. */
 export const STATUE: Cell = { x: 8, z: 0 }
 
 /** The front row of desks is always there. The back row appears when a session has more workers. */

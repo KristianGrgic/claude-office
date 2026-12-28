@@ -7,11 +7,13 @@ import { DOOR, GRID_H, GRID_W, cellCenter, type Cell } from './layout.ts'
 import { loadModels, type FurnitureName, type Models } from './models.ts'
 import { DOOR_H, DOOR_W, createDoor } from './door.ts'
 import { DOOR_REACH, WALL_H, WALL_T, createRoom, type Room } from './room.ts'
+import { createLamp } from './lamp.ts'
+import type { ItemId } from '../shop.ts'
 
 /** The building: one room per session, the camera and the lights. */
 export interface OfficeScene {
-  /** Shows every session in its own room. */
-  sync(state: OfficeState): void
+  /** Shows every session in its own room, with the items it bought in the shop. */
+  sync(state: OfficeState, bought: Record<string, ItemId[]>): void
   /** Moves the camera to the room of a session. Null = the first room. */
   focus(sessionId: string | null): void
   /** Removes all rooms. The next sync builds them again with everyone already in place. */
@@ -172,9 +174,9 @@ export async function createOfficeScene(
   const ambient = new THREE.HemisphereLight(0xffffff, 0x8890a0, 1.6)
   scene.add(ambient)
   // A lamp above the lounge for the evening. Every room has its own.
-  const loungeLamp = new THREE.PointLight(0xffd9a0, 0, 14, 1.5)
-  loungeLamp.position.set(PLAZA.x, 2.8, PLAZA.z)
-  scene.add(loungeLamp)
+  const loungeLamp = createLamp('hanging', 14, 14)
+  loungeLamp.object.position.set(PLAZA.x, 2.7, PLAZA.z)
+  scene.add(loungeLamp.object)
   // The sun follows the camera target, so the shadows stay sharp in the room that is in view.
   const sun = new THREE.DirectionalLight(0xfff2dd, 1.8)
   sun.castShadow = true
@@ -279,7 +281,7 @@ export async function createOfficeScene(
     rooms.delete(key)
   }
 
-  function sync(state: OfficeState) {
+  function sync(state: OfficeState, bought: Record<string, ItemId[]>) {
     for (const key of [...rooms.keys()]) {
       if (key !== EMPTY && !state[key]) removeRoom(key)
     }
@@ -291,7 +293,7 @@ export async function createOfficeScene(
     }
     removeRoom(EMPTY)
     for (const session of sessions) {
-      ;(rooms.get(session.sessionId)?.room ?? addRoom(session.sessionId)).sync(session)
+      ;(rooms.get(session.sessionId)?.room ?? addRoom(session.sessionId)).sync(session, bought[session.sessionId])
     }
     resizeBuilding()
   }
@@ -337,7 +339,7 @@ export async function createOfficeScene(
     renderer.setSize(w, h)
     labels.setSize(w, h)
     const aspect = w / h
-    const halfH = Math.max(6.2, 9.2 / aspect) // at zoom 1 one whole room is in view
+    const halfH = Math.max(7.4, 11 / aspect) // at zoom 1 one whole room is in view, with some of the hall around it
     Object.assign(camera, { left: -halfH * aspect, right: halfH * aspect, top: halfH, bottom: -halfH })
     camera.updateProjectionMatrix()
   }
@@ -389,7 +391,7 @@ export async function createOfficeScene(
     sun.intensity = 1.8 * day
     sun.color.lerpColors(SUN_LOW, SUN_HIGH, day)
     ambient.intensity = 0.45 + 1.15 * day
-    loungeLamp.intensity = (1 - day) * 14
+    loungeLamp.set(1 - day)
     for (const { room } of rooms.values()) room.setLamp(1 - day)
 
     // A wall fades when the camera looks at the rooms from behind it.

@@ -3,7 +3,9 @@ import { BOSS, sessionName, type SessionState } from '../../shared/state.ts'
 import { alertsOn, toggleAlerts } from './alerts.ts'
 import AgentPanel from './components/AgentPanel.vue'
 import OfficeScene from './components/OfficeScene.vue'
+import Shop from './components/Shop.vue'
 import Timeline from './components/Timeline.vue'
+import { shopOpen } from './shop.ts'
 import { closeReplay, connected, office, openReplay, replay, selectedAgent, selectedId } from './store.ts'
 
 const workers = (session: SessionState) => Object.keys(session.agents).length - 1
@@ -21,6 +23,7 @@ const isIdle = (session: SessionState) => workers(session) === 0 && session.agen
     <button class="bell" :class="{ past: replay.on }" title="Look back at the last hour" @click="replay.on ? closeReplay() : openReplay()">
       {{ replay.on ? 'Showing the past' : 'Timeline' }}
     </button>
+    <button class="bell" :class="{ past: shopOpen }" title="Spend the session's tokens on its room" @click="shopOpen = !shopOpen">Shop</button>
     <nav>
       <small v-if="!Object.keys(office).length" class="empty">No active sessions. Run npm run replay.</small>
       <button
@@ -36,6 +39,7 @@ const isIdle = (session: SessionState) => workers(session) === 0 && session.agen
     </nav>
   </header>
   <AgentPanel />
+  <Shop />
   <Timeline />
 </template>
 

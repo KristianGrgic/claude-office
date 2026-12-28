@@ -3,7 +3,9 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 import { BOSS, agentName, newAgent, sessionName, type SessionState } from '../../../shared/state.ts'
 import { now } from '../clock.ts'
 import { formatTokens, totalTokens } from '../format.ts'
-import { createAwards, trophyCount } from './awards.ts'
+import { createAwards } from './awards.ts'
+import { createLamp } from './lamp.ts'
+import type { ItemId } from '../shop.ts'
 import { createBoss } from './boss.ts'
 import { DOOR_H, DOOR_W, createDoor } from './door.ts'
 import { createEmployee, type Employee, type Hall } from './employee.ts'
@@ -17,8 +19,8 @@ import {
 export interface Room {
   /** Everything in the room. Move this group to place the room in the building. */
   group: THREE.Group
-  /** Shows the session. Undefined = an empty office with an idle boss. */
-  sync(session: SessionState | undefined): void
+  /** Shows the session and the items it bought in the shop. Undefined = an empty office with an idle boss. */
+  sync(session: SessionState | undefined, items?: readonly ItemId[]): void
   /** Stores what an agent says to the boss when it is done. Call before the sync that removes it. */
   report(agentId: string, text: string): void
   /** True when one of the room's characters is within `radius` of a point, in the room's own coordinates. */
@@ -141,32 +143,33 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
   awards.picture.position.set(X0, 1.35, Z0 + 2)
   awards.picture.rotation.y = Math.PI / 2 // face into the room
   group.add(awards.shelf, awards.picture)
-  // Room upgrades: one group per trophy. It appears together with its trophy.
-  const upgrades = [0, 1, 2, 3].map(() => {
+  // Shop items: one group each. It shows when the session has bought the item.
+  const item = () => {
     const upgrade = new THREE.Group()
     upgrade.visible = false
     group.add(upgrade)
     return upgrade
-  })
-  // Bronze: two more plants, next to the bookshelf and in the front corner.
-  parent = upgrades[0]
+  }
+  const upgrades: Record<ItemId, THREE.Group> = { plants: item(), rug: item(), lamp: item(), painting: item(), statue: item() }
+  // Two more plants, next to the bookshelf and in the front corner.
+  parent = upgrades.plants
   if (models) {
     put('pottedPlant', X0 + 5.5, 0, Z0 + 0.5)
     put('pottedPlant', X0 + GRID_W - 0.6, 0, Z0 + GRID_H - 0.6)
   }
-  // Silver: a rug under the meeting table.
-  parent = upgrades[1]
+  // A rug under the meeting table.
+  parent = upgrades.rug
   box(4, 0.02, 3, 0xa8504a, tableX, 0.01, tableZ).castShadow = false
   box(3.6, 0.02, 2.6, 0xc8755f, tableX, 0.012, tableZ).castShadow = false
-  // Gold: a painting on the back wall, right of the server rack.
-  parent = upgrades[2]
+  // A painting on the back wall, right of the server rack.
+  parent = upgrades.painting
   const paintingX = X0 + GRID_W - 0.55
   box(0.9, 1.1, 0.05, 0x6b4a34, paintingX, 1.4, Z0 + 0.025)
   box(0.78, 0.98, 0.02, 0x8fc4e8, paintingX, 1.4, Z0 + 0.055)
   box(0.78, 0.4, 0.02, 0x5c9a58, paintingX, 1.11, Z0 + 0.06)
   box(0.2, 0.2, 0.02, 0xf2c94c, paintingX + 0.18, 1.65, Z0 + 0.06)
-  // Large cup: a gold statue between the bookshelf and the door.
-  parent = upgrades[3]
+  // A gold statue between the bookshelf and the door.
+  parent = upgrades.statue
   const statueSpot = cellCenter(STATUE)
   box(0.5, 0.6, 0.5, 0x3a2a20, statueSpot.x, 0.3, statueSpot.z)
   const statue = new THREE.Mesh(
@@ -175,7 +178,11 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
   )
   statue.position.set(statueSpot.x, 1, statueSpot.z)
   statue.castShadow = true
-  upgrades[3].add(statue)
+  upgrades.statue.add(statue)
+  // A floor lamp in the back corner of the boss office.
+  const floorLamp = createLamp('standing', 8, 8)
+  floorLamp.object.position.set(X0 + 0.45, 0, Z0 + 0.45)
+  upgrades.lamp.add(floorLamp.object)
   parent = group
   // A sheet on the boss desk: the last report. It lies there for a moment.
   const bossDesk = cellCenter(BOSS_DESK)
@@ -183,9 +190,9 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
   report.visible = false
   let reportTimer: ReturnType<typeof setTimeout> | undefined
   // A warm lamp for the evening and the night.
-  const lamp = new THREE.PointLight(0xffd9a0, 0, 16, 1.5)
-  lamp.position.set(0, 2.8, 0)
-  group.add(lamp)
+  const lamp = createLamp('hanging', 14, 16)
+  lamp.object.position.set(0, 2.7, 0)
+  group.add(lamp.object)
 
   /** A desk with a monitor, and a chair at the seat cell behind it. */
   function desk(deskCell: Cell, seatCell: Cell, width: number, color: number) {
@@ -317,13 +324,12 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     employee.dispose()
   }
 
-  function sync(session: SessionState | undefined) {
+  function sync(session: SessionState | undefined, items: readonly ItemId[] = []) {
     const agents = session?.agents ?? {}
     shown = session
     drawBoard()
     awards.update(session)
-    const level = trophyCount(session)
-    upgrades.forEach((upgrade, index) => (upgrade.visible = index < level))
+    for (const [id, upgrade] of Object.entries(upgrades)) upgrade.visible = items.includes(id as ItemId)
     // Agents that are already there when the room appears are seated without a walk-in.
     const instant = first
     first = false
@@ -378,7 +384,8 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     report: (agentId, text) => reports.set(agentId, text),
     anyoneNear,
     setLamp(amount) {
-      lamp.intensity = amount * 14
+      lamp.set(amount)
+      floorLamp.set(amount)
     },
     fadeWalls(left, back) {
       leftWall.opacity = left
