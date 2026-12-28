@@ -3,6 +3,7 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 import { BOSS, agentName, newAgent, sessionName, type SessionState } from '../../../shared/state.ts'
 import { now } from '../clock.ts'
 import { formatTokens, totalTokens } from '../format.ts'
+import { createAwards } from './awards.ts'
 import { createBoss } from './boss.ts'
 import { DOOR_H, DOOR_W, createDoor } from './door.ts'
 import { createEmployee, type Employee, type Hall } from './employee.ts'
@@ -134,6 +135,12 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
   const tableZ = cellCenter(MEETING_TABLE[0]).z
   if (models) put('tableRound', tableX, 0, tableZ, 0, 1, 0.8)
   else box(1, 0.8, 0.8, 0xb89a72, tableX, 0.4, tableZ)
+  // Awards: a trophy shelf on the back wall next to the door, and a picture on the left wall of the boss office.
+  const awards = createAwards()
+  awards.shelf.position.set(X0 + 10.85, 1.15, Z0)
+  awards.picture.position.set(X0, 1.35, Z0 + 2)
+  awards.picture.rotation.y = Math.PI / 2 // face into the room
+  group.add(awards.shelf, awards.picture)
   // A sheet on the boss desk: the last report. It lies there for a moment.
   const bossDesk = cellCenter(BOSS_DESK)
   const report = box(0.3, 0.02, 0.4, 0xffffff, bossDesk.x + 0.7, 0.78, bossDesk.z - 0.05)
@@ -278,6 +285,7 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     const agents = session?.agents ?? {}
     shown = session
     drawBoard()
+    awards.update(session)
     // Agents that are already there when the room appears are seated without a walk-in.
     const instant = first
     first = false
@@ -345,6 +353,7 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
         drawBoard()
       }
       door.tick(anyoneNear(doorX, wallZ, DOOR_REACH), dt)
+      awards.tick(dt)
       boss.character.tick(time, dt)
       globe.rotation.y = time * 0.5
       rackLights.forEach((light, row) => (light.visible = Math.sin(time * 3 + row * 1.7) > -0.3))
@@ -356,6 +365,7 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
       clearTimeout(reportTimer)
       sign.remove()
       boardTexture.dispose()
+      awards.dispose()
       group.traverse((object) => {
         if (object instanceof THREE.Mesh) {
           object.geometry.dispose()
