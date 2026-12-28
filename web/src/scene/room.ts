@@ -4,6 +4,7 @@ import { BOSS, newAgent, sessionName, type SessionState } from '../../../shared/
 import { now } from '../clock.ts'
 import { formatTokens, totalTokens } from '../format.ts'
 import { createBoss } from './boss.ts'
+import { DOOR_H, DOOR_W, createDoor } from './door.ts'
 import { createEmployee, type Employee, type Hall } from './employee.ts'
 import type { FurnitureName, Models } from './models.ts'
 import {
@@ -19,6 +20,8 @@ export interface Room {
   sync(session: SessionState | undefined): void
   /** Stores what an agent says to the boss when it is done. Call before the sync that removes it. */
   report(agentId: string, text: string): void
+  /** True when one of the room's characters is within `radius` of a point, in the room's own coordinates. */
+  anyoneNear(x: number, z: number, radius: number): boolean
   /** Sets how bright the room's lamp is, 0 (day) to 1 (night). */
   setLamp(amount: number): void
   /** Sets how solid the left and the back wall are, 0..1. The building fades a wall that hides the room. */
@@ -33,6 +36,8 @@ export const WALL_T = 0.15
 const CHAIR_SCALE = 1.1
 /** Workers that start within this time of each other are one batch. It is shorter than the walk from the entrance. */
 const BATCH_MS = 4000
+/** A door opens when a character is this close to it. */
+export const DOOR_REACH = 1.2
 const X0 = -GRID_W / 2
 const Z0 = -GRID_H / 2
 
@@ -69,18 +74,27 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
   box(GRID_W, 0.2, GRID_H, 0xcfd4dc, 0, -0.1, 0)
   box(BOSS_OFFICE.w, 0.02, BOSS_OFFICE.h, 0x7c8aa5, X0 + BOSS_OFFICE.w / 2, 0.01, Z0 + BOSS_OFFICE.h / 2)
   const leftWall = box(WALL_T, WALL_H, GRID_H + WALL_T, 0xe9e4da, X0 - WALL_T / 2, WALL_H / 2, -WALL_T / 2).material as THREE.Material
-  const backWall = box(GRID_W, WALL_H, WALL_T, 0xe9e4da, 0, WALL_H / 2, Z0 - WALL_T / 2).material as THREE.Material
+  // The back wall has an opening for the door: a part on each side of it and a part above it.
+  const doorX = cellCenter(DOOR).x
+  const wallZ = Z0 - WALL_T / 2
+  const beforeDoor = doorX - DOOR_W / 2 - X0
+  const afterDoor = X0 + GRID_W - (doorX + DOOR_W / 2)
+  const backParts = [
+    box(beforeDoor, WALL_H, WALL_T, 0xe9e4da, X0 + beforeDoor / 2, WALL_H / 2, wallZ),
+    box(afterDoor, WALL_H, WALL_T, 0xe9e4da, X0 + GRID_W - afterDoor / 2, WALL_H / 2, wallZ),
+    box(DOOR_W, WALL_H - DOOR_H, WALL_T, 0xe9e4da, doorX, (WALL_H + DOOR_H) / 2, wallZ),
+  ]
+  const backWall = backParts[0].material as THREE.Material
+  for (const part of backParts) part.material = backWall
   leftWall.transparent = backWall.transparent = true
 
-  // Door in the back wall.
-  const door = cellCenter(DOOR)
+  // The door stands in the opening. It swings open when somebody comes near.
+  const door = createDoor(models)
+  door.object.position.set(doorX, 0, wallZ)
+  group.add(door.object)
   if (models) {
-    put('doorway', door.x, 0, Z0 + 0.12)
     put('pottedPlant', X0 + GRID_W - 0.6, 0, Z0 + 0.6)
     put('pottedPlant', X0 + 0.6, 0, Z0 + GRID_H - 0.6)
-  } else {
-    box(1, 1.9, 0.08, 0x7a5236, door.x, 0.95, Z0 + 0.04)
-    box(0.08, 0.08, 0.06, 0xe0c060, door.x + 0.32, 0.95, Z0 + 0.11)
   }
 
   // Glass partitions of the boss office, with a doorway in the front one.
@@ -117,7 +131,7 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
   box(1.7, 1.1, 0.04, 0x4a5261, X0 + 4, 1.3, Z0 + 0.02)
   box(1.6, 1, 0.04, 0xffffff, X0 + 4, 1.3, Z0 + 0.04)
   const tableX = (cellCenter(MEETING_TABLE[0]).x + cellCenter(MEETING_TABLE[1]).x) / 2
-  const tableZ = cellCenter(MEETING_TABLE[0]).z + 0.2 // clear of the desks behind it
+  const tableZ = cellCenter(MEETING_TABLE[0]).z
   if (models) put('tableRound', tableX, 0, tableZ, 0, 1, 0.8)
   else box(1, 0.8, 0.8, 0xb89a72, tableX, 0.4, tableZ)
   // A sheet on the boss desk: the last report. It lies there for a moment.
@@ -294,10 +308,18 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     backRow.visible = [...employees.values(), ...leaving].some((e) => e.desk >= FRONT_DESKS)
   }
 
+  function anyoneNear(x: number, z: number, radius: number) {
+    return [boss, ...employees.values(), ...leaving].some(({ character }) => {
+      const p = character.group.position
+      return Math.hypot(p.x - x, p.z - z) < radius
+    })
+  }
+
   return {
     group,
     sync,
     report: (agentId, text) => reports.set(agentId, text),
+    anyoneNear,
     setLamp(amount) {
       lamp.intensity = amount * 14
     },
@@ -311,6 +333,7 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
         boardTime = time
         drawBoard()
       }
+      door.tick(anyoneNear(doorX, wallZ, DOOR_REACH), dt)
       boss.character.tick(time, dt)
       globe.rotation.y = time * 0.5
       rackLights.forEach((light, row) => (light.visible = Math.sin(time * 3 + row * 1.7) > -0.3))

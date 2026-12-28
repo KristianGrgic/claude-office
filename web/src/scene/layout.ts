@@ -34,11 +34,14 @@ export const DOOR_STAND: Cell = { x: 9, z: 1 }
 /** The whiteboard hangs on the back wall of the boss office. The boss stands here to plan. */
 export const BOARD_STAND: Cell = { x: 4, z: 1 }
 
-/** A standing table in the front of the room. Workers that start together meet there before they sit down. */
-export const MEETING_TABLE: Cell[] = [{ x: 7, z: 8 }, { x: 8, z: 8 }]
-/** The places around the table. A worker there faces the middle of the table. */
+/**
+ * A standing table in the middle of the open floor, between the back wall and the desks.
+ * Workers that start together meet there before they sit down.
+ */
+export const MEETING_TABLE: Cell[] = [{ x: 8, z: 2 }, { x: 9, z: 2 }]
+/** The places around the table. A worker there faces the middle of the table. None is a seat of the back row. */
 export const MEETING_SPOTS: Cell[] = [
-  { x: 6, z: 8 }, { x: 9, z: 8 }, { x: 7, z: 9 }, { x: 8, z: 9 }, { x: 6, z: 9 }, { x: 9, z: 9 },
+  { x: 7, z: 2 }, { x: 10, z: 2 }, { x: 9, z: 3 }, { x: 8, z: 1 }, { x: 7, z: 3 }, { x: 10, z: 1 },
 ]
 
 /** The front row of desks is always there. The back row appears when a session has more workers. */

@@ -5,7 +5,8 @@ import type { OfficeState } from '../../../shared/state.ts'
 import type { Hall } from './employee.ts'
 import { DOOR, GRID_H, GRID_W, cellCenter, type Cell } from './layout.ts'
 import { loadModels, type FurnitureName, type Models } from './models.ts'
-import { WALL_H, WALL_T, createRoom, type Room } from './room.ts'
+import { DOOR_H, DOOR_W, createDoor } from './door.ts'
+import { DOOR_REACH, WALL_H, WALL_T, createRoom, type Room } from './room.ts'
 
 /** The building: one room per session, the camera and the lights. */
 export interface OfficeScene {
@@ -42,8 +43,10 @@ const STRIP_X0 = GRID_W / 2 // the left edge of the strip
 const walkZ = (row: number) => rowZ(row) - GRID_H / 2 - WALL_T - 0.6
 const LANE_X = STRIP_X0 + 0.7
 const HALL_FLOOR_Y = -0.03
-/** The entrance is in the outer back wall, at the end of the strip. */
-const ENTRANCE = { x: STRIP_X0 + STRIP_W / 2, z: MIN_Z + 0.4 }
+/** The entrance is in the outer back wall, at the end of the strip. Workers appear on the step outside it. */
+const ENTRANCE = { x: STRIP_X0 + STRIP_W / 2, z: MIN_Z - 0.9 }
+/** Just inside the entrance. Walkers go straight through the door before they turn. */
+const LOBBY = { x: ENTRANCE.x, z: MIN_Z + 0.6 }
 // The plaza is the middle of the first four rooms. Two sofas face each other across a coffee table.
 // The coffee bar stands in front of them and faces the camera.
 const PLAZA_Z0 = GRID_H / 2
@@ -90,7 +93,7 @@ function hallFor(slot: number): Hall {
   const outsideDoor = { x: room.x + cellCenter(DOOR).x, z: walkZ(row) }
   const lane = { x: LANE_X, z: walkZ(row) }
   return {
-    fromEntrance: [ENTRANCE, { x: LANE_X, z: walkZ(0) }, lane, outsideDoor].map(local),
+    fromEntrance: [ENTRANCE, LOBBY, { x: LANE_X, z: walkZ(0) }, lane, outsideDoor].map(local),
     toCoffee() {
       const index = COFFEE_SPOTS.findIndex((_, i) => !takenSpots.has(i))
       if (index < 0) return null
@@ -190,8 +193,9 @@ export async function createOfficeScene(
   }
   const floor = slab(0x8f96a3)
   const outerLeft = slab(0xe9e4da)
-  const outerBack = slab(0xe9e4da)
-  outerLeft.material.transparent = outerBack.material.transparent = true
+  // The back wall has an opening for the entrance: a part on each side of it and a part above it.
+  const outerBack = [slab(0xe9e4da), slab(0xe9e4da), slab(0xe9e4da)]
+  for (const wall of [outerLeft, ...outerBack]) wall.material.transparent = true
   // How solid the left walls and the back walls are now. They fade when the camera looks from their side.
   const solid = { left: 1, back: 1 }
   /** The building's outline on the floor, for the show all view. */
@@ -203,6 +207,10 @@ export async function createOfficeScene(
     mesh.scale.set(w, h, d)
     mesh.position.set(x, y + h / 2, z)
   }
+  fixture(1.8, 0.2, 1.5, 0x8f96a3, ENTRANCE.x, HALL_FLOOR_Y - 0.2, MIN_Z - WALL_T - 0.75) // the step outside
+  const entrance = createDoor(models)
+  entrance.object.position.set(ENTRANCE.x, HALL_FLOOR_Y, MIN_Z - WALL_T / 2)
+  scene.add(entrance.object)
   if (models) {
     const put = (name: FurnitureName, x: number, y: number, z: number, turn = 0) => {
       const model = models.furniture(name)
@@ -211,7 +219,6 @@ export async function createOfficeScene(
       scene.add(model)
       return new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3())
     }
-    put('doorway', ENTRANCE.x, HALL_FLOOR_Y, MIN_Z + 0.12)
     // The kit's models face +z. The bar faces the camera, the sofas face the table between them.
     const cabinet = put('kitchenCabinet', PLAZA.x, HALL_FLOOR_Y, BAR_Z)
     put('kitchenCoffeeMachine', PLAZA.x, HALL_FLOOR_Y + cabinet.y, BAR_Z)
@@ -222,7 +229,6 @@ export async function createOfficeScene(
     }
     put('tableCoffee', PLAZA.x, HALL_FLOOR_Y, SOFA_Z, Math.PI / 2)
   } else {
-    fixture(1, 1.9, 0.08, 0x7a5236, ENTRANCE.x, HALL_FLOOR_Y, MIN_Z + 0.04)
     fixture(2.8, 0.9, 0.6, 0x6b4a34, PLAZA.x, HALL_FLOOR_Y, BAR_Z)
     fixture(0.4, 0.5, 0.4, 0x262a33, PLAZA.x, HALL_FLOOR_Y + 0.9, BAR_Z)
     for (const side of [-1, 1]) fixture(0.8, 0.4, 1.8, 0x4a5261, PLAZA.x + side * SOFA_DX, HALL_FLOOR_Y, SOFA_Z)
@@ -241,8 +247,15 @@ export async function createOfficeScene(
     floor.position.set(midX, -0.13, midZ) // just below the room floors
     outerLeft.scale.set(WALL_T, WALL_H, maxZ - minZ)
     outerLeft.position.set(minX + WALL_T / 2, WALL_H / 2, midZ)
-    outerBack.scale.set(maxX - minX, WALL_H, WALL_T)
-    outerBack.position.set(midX, WALL_H / 2, minZ - WALL_T / 2)
+    const wallZ = minZ - WALL_T / 2
+    const doorLeft = ENTRANCE.x - DOOR_W / 2
+    const doorRight = ENTRANCE.x + DOOR_W / 2
+    outerBack[0].scale.set(doorLeft - minX, WALL_H, WALL_T)
+    outerBack[0].position.set((minX + doorLeft) / 2, WALL_H / 2, wallZ)
+    outerBack[1].scale.set(maxX - doorRight, WALL_H, WALL_T)
+    outerBack[1].position.set((doorRight + maxX) / 2, WALL_H / 2, wallZ)
+    outerBack[2].scale.set(DOOR_W, WALL_H - DOOR_H, WALL_T)
+    outerBack[2].position.set(ENTRANCE.x, (WALL_H + DOOR_H) / 2, wallZ)
     bounds.min.set(minX, 0, minZ)
     bounds.max.set(maxX, WALL_H, maxZ)
   }
@@ -384,8 +397,15 @@ export async function createOfficeScene(
     solid.left += ((camera.position.x < controls.target.x ? WALL_FADED : 1) - solid.left) * ease
     solid.back += ((camera.position.z < controls.target.z ? WALL_FADED : 1) - solid.back) * ease
     outerLeft.material.opacity = solid.left
-    outerBack.material.opacity = solid.back
+    for (const wall of outerBack) wall.material.opacity = solid.back
     for (const { room } of rooms.values()) room.fadeWalls(solid.left, solid.back)
+
+    // The entrance opens for a worker of any room. A room knows its workers in its own coordinates.
+    const atEntrance = [...rooms.values()].some(({ room, slot }) => {
+      const origin = slotPosition(slot)
+      return room.anyoneNear(ENTRANCE.x - origin.x, MIN_Z - origin.z, DOOR_REACH)
+    })
+    entrance.tick(atEntrance, dt)
     sun.position.copy(controls.target).add(SUN_OFFSET)
     sun.target.position.copy(controls.target)
 
@@ -403,7 +423,7 @@ export async function createOfficeScene(
     dispose() {
       renderer.setAnimationLoop(null)
       for (const key of [...rooms.keys()]) removeRoom(key)
-      for (const mesh of [floor, outerLeft, outerBack]) {
+      for (const mesh of [floor, outerLeft, ...outerBack]) {
         mesh.geometry.dispose()
         mesh.material.dispose()
       }
