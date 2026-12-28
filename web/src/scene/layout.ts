@@ -44,6 +44,9 @@ export const MEETING_SPOTS: Cell[] = [
   { x: 7, z: 2 }, { x: 10, z: 2 }, { x: 9, z: 3 }, { x: 8, z: 1 }, { x: 7, z: 3 }, { x: 10, z: 1 },
 ]
 
+/** A statue stands here once a session has earned its last trophy. Nobody walks through the cell, with or without it. */
+export const STATUE: Cell = { x: 8, z: 0 }
+
 /** The front row of desks is always there. The back row appears when a session has more workers. */
 export const FRONT_DESKS = 6
 /** Employees sit behind their desk and face the camera. */
@@ -81,6 +84,7 @@ const BLOCKED = new Set<string>([
   ...DESKS.flatMap((d) => [key(d.desk), key(d.seat)]),
   ...Object.values(STATIONS).flatMap((station) => station.cells.map(key)),
   ...MEETING_TABLE.map(key),
+  key(STATUE),
 ])
 
 export function isBlocked(cell: Cell): boolean {
