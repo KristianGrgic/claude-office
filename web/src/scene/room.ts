@@ -3,7 +3,12 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 import { BOSS, agentName, newAgent, sessionName, type SessionState } from '../../../shared/state.ts'
 import { now } from '../clock.ts'
 import { formatTokens, totalTokens } from '../format.ts'
-import { createAwards } from './awards.ts'
+import { createAwards, employeeOfSession } from './awards.ts'
+import { beep } from '../sound.ts'
+import {
+  createAquarium, createArcade, createCat, createClock, createCoffeeCorner, createConfetti, createGong, createNameplate,
+  createNeon, createRoamer, createRobot, createWindow, floorTexture, paint,
+} from './extras.ts'
 import { createLamp } from './lamp.ts'
 import type { ItemId } from '../shop.ts'
 import { createBoss } from './boss.ts'
@@ -11,8 +16,8 @@ import { DOOR_H, DOOR_W, createDoor } from './door.ts'
 import { createEmployee, type Employee, type Hall } from './employee.ts'
 import type { FurnitureName, Models } from './models.ts'
 import {
-  BOSS_DESK, BOSS_OFFICE, BOSS_SEAT, DESKS, DESK_ORDER, DOOR, FRONT_DESKS, GRID_H, GRID_W,
-  MEETING_SPOTS, MEETING_TABLE, STATIONS, STATUE, cellCenter, type Cell,
+  BOSS_DESK, BOSS_OFFICE, BOSS_SEAT, DESKS, DESK_ORDER, DESK_ROWS, DOOR, GRID_H, GRID_W, deskRow,
+  MEETING_SPOTS, MEETING_TABLE, AQUARIUM, GONG, STATIONS, STATUE, cellCenter, type Cell,
 } from './layout.ts'
 
 /** One office: the room of one session, with its boss and its workers. */
@@ -47,10 +52,14 @@ const Z0 = -GRID_H / 2
 /** onSelect gets the key of a clicked character (an agent id, or BOSS), or null for a click on the room sign. */
 export function createRoom(models: Models | null, hall: Hall, onSelect: (key: string | null) => void): Room {
   const group = new THREE.Group()
-  // The back row of desks is a group of its own, so it can appear and disappear.
-  const backRow = new THREE.Group()
-  backRow.visible = false
-  group.add(backRow)
+  // Every row of desks after the first is a group of its own, so it can appear and disappear.
+  const deskRows = Array.from({ length: DESK_ROWS }, (_, row) => {
+    if (row === 0) return group
+    const extra = new THREE.Group()
+    extra.visible = false
+    group.add(extra)
+    return extra
+  })
   let parent: THREE.Object3D = group
 
   /** Adds a box whose center is at (x, y, z). */
@@ -71,12 +80,13 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     model.rotation.y = turn
     model.scale.set(scale * stretchX, scale, scale)
     parent.add(model)
+    return model
   }
 
   // Floor, boss rug, back walls.
-  box(GRID_W, 0.2, GRID_H, 0xcfd4dc, 0, -0.1, 0)
+  const floor = box(GRID_W, 0.2, GRID_H, 0xcfd4dc, 0, -0.1, 0).material as THREE.MeshLambertMaterial
   box(BOSS_OFFICE.w, 0.02, BOSS_OFFICE.h, 0x7c8aa5, X0 + BOSS_OFFICE.w / 2, 0.01, Z0 + BOSS_OFFICE.h / 2)
-  const leftWall = box(WALL_T, WALL_H, GRID_H + WALL_T, 0xe9e4da, X0 - WALL_T / 2, WALL_H / 2, -WALL_T / 2).material as THREE.Material
+  const leftWall = box(WALL_T, WALL_H, GRID_H + WALL_T, 0xe9e4da, X0 - WALL_T / 2, WALL_H / 2, -WALL_T / 2).material as THREE.MeshLambertMaterial
   // The back wall has an opening for the door: a part on each side of it and a part above it.
   const doorX = cellCenter(DOOR).x
   const wallZ = Z0 - WALL_T / 2
@@ -87,7 +97,7 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     box(afterDoor, WALL_H, WALL_T, 0xe9e4da, X0 + GRID_W - afterDoor / 2, WALL_H / 2, wallZ),
     box(DOOR_W, WALL_H - DOOR_H, WALL_T, 0xe9e4da, doorX, (WALL_H + DOOR_H) / 2, wallZ),
   ]
-  const backWall = backParts[0].material as THREE.Material
+  const backWall = backParts[0].material as THREE.MeshLambertMaterial
   for (const part of backParts) part.material = backWall
   leftWall.transparent = backWall.transparent = true
 
@@ -150,7 +160,10 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     group.add(upgrade)
     return upgrade
   }
-  const upgrades: Record<ItemId, THREE.Group> = { plants: item(), rug: item(), lamp: item(), painting: item(), statue: item() }
+  const upgrades = {
+    plants: item(), rug: item(), lamp: item(), painting: item(), statue: item(), clock: item(), window: item(), coffee: item(),
+    aquarium: item(), arcade: item(), neon: item(), pet: item(), nameplate: item(), 'boss-window': item(), gong: item(), robot: item(),
+  } satisfies Partial<Record<ItemId, THREE.Group>>
   // Two more plants, next to the bookshelf and in the front corner.
   parent = upgrades.plants
   if (models) {
@@ -183,6 +196,46 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
   const floorLamp = createLamp('standing', 8, 8)
   floorLamp.object.position.set(X0 + 0.45, 0, Z0 + 0.45)
   upgrades.lamp.add(floorLamp.object)
+  // A clock on the back wall, between the whiteboard and the bookshelf.
+  const clock = createClock()
+  clock.object.position.set(X0 + 5.5, 1.75, Z0)
+  upgrades.clock.add(clock.object)
+  // A window in the left wall in front of the token board, and a wide one in the back wall behind the boss.
+  const sideWindow = createWindow(1.1, 0.9)
+  sideWindow.object.position.set(X0, 1.45, Z0 + 9.2)
+  sideWindow.object.rotation.y = Math.PI / 2
+  upgrades.window.add(sideWindow.object)
+  const bossWindow = createWindow(2, 1)
+  bossWindow.object.position.set(X0 + 1.7, 1.35, Z0)
+  upgrades['boss-window'].add(bossWindow.object)
+  // The coffee machine and the arcade machine face the cell where a worker stands.
+  const place = (object: THREE.Object3D, cell: Cell, turn: number, into: THREE.Group) => {
+    const p = cellCenter(cell)
+    object.position.set(p.x, 0, p.z)
+    object.rotation.y = turn
+    into.add(object)
+  }
+  place(createCoffeeCorner(models), STATIONS.machine.cells[0], -Math.PI / 2, upgrades.coffee)
+  const arcade = createArcade()
+  place(arcade.object, STATIONS.arcade.cells[0], Math.PI / 2, upgrades.arcade)
+  const aquarium = createAquarium()
+  place(aquarium.object, AQUARIUM, 0, upgrades.aquarium)
+  const gong = createGong()
+  place(gong.object, GONG, 0, upgrades.gong)
+  // The session title in neon above the back wall, right of the boss office.
+  const neon = createNeon()
+  neon.object.position.set(X0 + 9.5, WALL_H + 0.5, wallZ)
+  upgrades.neon.add(neon.object)
+  // The cat and the cleaning robot walk around on their own.
+  const cat = createCat()
+  const catWalk = createRoamer(cat.object, 1.4, [5, 16])
+  upgrades.pet.add(cat.object)
+  const robot = createRobot()
+  const robotWalk = createRoamer(robot, 1, [0.5, 2])
+  upgrades.robot.add(robot)
+  let night = 0
+  const confetti = createConfetti()
+  group.add(confetti.object)
   parent = group
   // A sheet on the boss desk: the last report. It lies there for a moment.
   const bossDesk = cellCenter(BOSS_DESK)
@@ -200,10 +253,9 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     const s = cellCenter(seatCell)
     if (models) {
       // The kit's models face +z. The sitter is on the -z side, so desk and screen turn around.
-      put('desk', d.x, 0, d.z, Math.PI, width / 1.46)
+      const top = put('desk', d.x, 0, d.z, Math.PI, width / 1.46)
       put('computerScreen', d.x, 0.76, d.z + 0.12, Math.PI)
-      put('chairDesk', s.x, 0, s.z, 0, 1, CHAIR_SCALE)
-      return
+      return { top, chair: put('chairDesk', s.x, 0, s.z, 0, 1, CHAIR_SCALE) }
     }
     box(width, 0.08, 0.8, color, d.x, 0.75, d.z)
     for (const side of [-1, 1]) box(0.08, 0.71, 0.7, color, d.x + side * (width / 2 - 0.08), 0.355, d.z)
@@ -211,13 +263,44 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     box(0.06, 0.1, 0.06, 0x262a33, d.x, 0.84, d.z + 0.15)
     box(0.5, 0.08, 0.5, 0x4a5261, s.x, 0.45, s.z)
     box(0.5, 0.55, 0.08, 0x4a5261, s.x, 0.72, s.z - 0.25)
+    return null // the plain boxes have no parts to paint
   }
-  desk(BOSS_DESK, BOSS_SEAT, 2.6, 0x6b4a34)
-  DESKS.forEach((d, index) => {
-    parent = index < FRONT_DESKS ? group : backRow
-    desk(d.desk, d.seat, 1.5, 0xb89a72)
+  const bossSet = desk(BOSS_DESK, BOSS_SEAT, 2.6, 0x6b4a34)
+  const workerDesks = DESKS.map((d, index) => {
+    parent = deskRows[deskRow(index)]
+    return desk(d.desk, d.seat, 1.5, 0xb89a72)?.top
   })
+  const nameplate = createNameplate()
+  nameplate.position.set(bossDesk.x - 0.75, 0.77, bossDesk.z + 0.26)
+  upgrades.nameplate.add(nameplate)
   parent = group
+
+  // The styles of the shop: the floor, the wall colour and the wood of the worker desks.
+  const FLOORS = { 'floor-carpet': 0x5f7a8c, 'floor-wood': 'wood', 'floor-marble': 'marble' } as const
+  const WALLS = { 'walls-blue': 0xb9cfe0, 'walls-green': 0xbcd6bf, 'walls-brick': 0xc98a72 } as const
+  const DESK_WOOD = { 'desks-dark': 0x5a4636, 'desks-white': 0xf0ede6 } as const
+  const textures: Partial<Record<'wood' | 'marble', THREE.Texture>> = {}
+  let owned: readonly ItemId[] = []
+  const has = (id: ItemId) => owned.includes(id)
+  const pick = <T,>(choices: Record<string, T>): T | undefined => Object.entries(choices).find(([id]) => has(id as ItemId))?.[1]
+
+  /** Shows what the session has bought. */
+  function applyItems() {
+    for (const [id, upgrade] of Object.entries(upgrades)) upgrade.visible = has(id as ItemId)
+    const floorStyle = pick<number | 'wood' | 'marble'>(FLOORS)
+    const map = typeof floorStyle === 'string' ? (textures[floorStyle] ??= floorTexture(floorStyle)) : null
+    if (floor.map !== map) floor.needsUpdate = true
+    floor.map = map
+    floor.color.setHex(typeof floorStyle === 'number' ? floorStyle : map ? 0xffffff : 0xcfd4dc)
+    leftWall.color.setHex(pick<number>(WALLS) ?? 0xe9e4da)
+    backWall.color.setHex(pick<number>(WALLS) ?? 0xe9e4da)
+    for (const top of workerDesks) if (top) paint(top, 'wood', pick<number>(DESK_WOOD) ?? null)
+    if (bossSet) {
+      paint(bossSet.top, 'wood', has('boss-desk') ? 0x4a2a1c : null)
+      paint(bossSet.chair, 'carpet', has('boss-chair') ? 0x3a2418 : null)
+      bossSet.chair.scale.setScalar(has('boss-chair') ? 1.3 : CHAIR_SCALE)
+    }
+  }
 
   // A screen on the left wall: the tokens and the run time of everyone in the room.
   const BOARD_W = 4
@@ -294,6 +377,8 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
   const leaving = new Set<Employee>() // done agents on their way out
   const reports = new Map<string, string>()
   let first = true
+  let bossWas: string | undefined
+  let turnErrors = 0
   let births: number[] = [] // when the last workers walked in
   const meetingTaken = new Set<number>()
 
@@ -305,6 +390,11 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
         report.visible = true
         clearTimeout(reportTimer)
         reportTimer = setTimeout(() => (report.visible = false), 6000)
+      },
+      // One worker fits at each place: the first desk goes to the coffee machine, the second to the arcade machine.
+      breakPlace(desk: number) {
+        const order = DESK_ORDER.indexOf(desk)
+        return order === 0 && has('coffee') ? ('machine' as const) : order === 1 && has('arcade') ? ('arcade' as const) : null
       },
       joinMeeting() {
         // A meeting needs at least two workers that started within a few seconds of each other.
@@ -329,7 +419,11 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     shown = session
     drawBoard()
     awards.update(session)
-    for (const [id, upgrade] of Object.entries(upgrades)) upgrade.visible = items.includes(id as ItemId)
+    if (items.join() !== owned.join()) {
+      owned = items
+      applyItems()
+    }
+    neon.setText(session ? sessionName(session) : '')
     // Agents that are already there when the room appears are seated without a walk-in.
     const instant = first
     first = false
@@ -340,9 +434,20 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     sign.textContent = session ? `${waiting ? '! ' : ''}${sessionName(session)}${errors}` : 'No active sessions'
 
     boss.update(agents[BOSS] ?? newAgent(null, 0))
+    // Confetti when the boss finishes a turn in which no call failed.
+    const bossNow = agents[BOSS]?.status
+    const errorsNow = session?.errors ?? 0
+    if (bossNow === 'working' && bossWas !== 'working') turnErrors = errorsNow
+    if (bossWas === 'working' && bossNow === 'idle' && errorsNow === turnErrors && has('party')) confetti.burst()
+    bossWas = bossNow
+    const star = has('crown') ? employeeOfSession(session)?.role : undefined
     for (const [id, employee] of employees) {
       if (agents[id]) continue
       employees.delete(id)
+      if (has('gong')) {
+        gong.swing()
+        beep([196, 147], 0.9)
+      }
       leaving.add(employee)
       employee.finish(reports.get(id) ?? '', () => {
         leaving.delete(employee)
@@ -367,8 +472,10 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
         employees.set(id, employee)
       }
       employee.update(agent)
+      employee.character.wear(star && agent.role === star ? 'crown' : has('hats') ? 'cap' : null)
     }
-    backRow.visible = [...employees.values(), ...leaving].some((e) => e.desk >= FRONT_DESKS)
+    const rowsInUse = new Set([...employees.values(), ...leaving].map((e) => deskRow(e.desk)))
+    deskRows.forEach((row, index) => (row.visible = index === 0 || rowsInUse.has(index)))
   }
 
   function anyoneNear(x: number, z: number, radius: number) {
@@ -384,12 +491,15 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
     report: (agentId, text) => reports.set(agentId, text),
     anyoneNear,
     setLamp(amount) {
+      night = amount
       lamp.set(amount)
       floorLamp.set(amount)
+      sideWindow.set(amount)
+      bossWindow.set(amount)
     },
     fadeWalls(left, back) {
       leftWall.opacity = left
-      backWall.opacity = back
+      backWall.opacity = neon.material.opacity = back
     },
     tick(time, dt) {
       // The run times on the board go on while nothing else changes.
@@ -402,6 +512,16 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
       boss.character.tick(time, dt)
       globe.rotation.y = time * 0.5
       statue.rotation.y = time * 0.8
+      if (has('clock')) clock.tick()
+      if (has('aquarium')) aquarium.tick(time)
+      if (has('arcade')) arcade.tick(time)
+      if (has('pet')) {
+        catWalk.tick(dt, true)
+        cat.tick(time, catWalk.moving())
+      }
+      if (has('robot')) robotWalk.tick(dt, night > 0.5)
+      gong.tick(dt)
+      confetti.tick(dt)
       rackLights.forEach((light, row) => (light.visible = Math.sin(time * 3 + row * 1.7) > -0.3))
       for (const employee of [...employees.values(), ...leaving]) employee.character.tick(time, dt)
     },
@@ -412,6 +532,8 @@ export function createRoom(models: Models | null, hall: Hall, onSelect: (key: st
       sign.remove()
       boardTexture.dispose()
       awards.dispose()
+      neon.dispose()
+      for (const texture of Object.values(textures)) texture.dispose()
       group.traverse((object) => {
         if (object instanceof THREE.Mesh) {
           object.geometry.dispose()

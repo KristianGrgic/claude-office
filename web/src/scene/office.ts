@@ -8,7 +8,7 @@ import { loadModels, type FurnitureName, type Models } from './models.ts'
 import { DOOR_H, DOOR_W, createDoor } from './door.ts'
 import { DOOR_REACH, WALL_H, WALL_T, createRoom, type Room } from './room.ts'
 import { createLamp } from './lamp.ts'
-import type { ItemId } from '../shop.ts'
+import { BUILDING, type ItemId } from '../shop.ts'
 
 /** The building: one room per session, the camera and the lights. */
 export interface OfficeScene {
@@ -236,6 +236,57 @@ export async function createOfficeScene(
     for (const side of [-1, 1]) fixture(0.8, 0.4, 1.8, 0x4a5261, PLAZA.x + side * SOFA_DX, HALL_FLOOR_Y, SOFA_Z)
   }
 
+  // What all sessions buy together for the building. Each thing shows when it is bought.
+  const basic = (color: number) => new THREE.MeshBasicMaterial({ color })
+  const wood = new THREE.MeshLambertMaterial({ color: 0x3a2a20, flatShading: true })
+  const paintOf = (color: number) => new THREE.MeshLambertMaterial({ color, flatShading: true })
+  const shared = () => {
+    const part = new THREE.Group()
+    part.visible = false
+    scene.add(part)
+    return part
+  }
+  /** Adds a box with its base at y above the hall floor. */
+  const piece = (into: THREE.Group, w: number, h: number, d: number, material: THREE.Material, x: number, y: number, z: number) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material)
+    mesh.position.set(x, HALL_FLOOR_Y + y + h / 2, z)
+    mesh.castShadow = mesh.receiveShadow = !(material instanceof THREE.MeshBasicMaterial)
+    into.add(mesh)
+    return mesh
+  }
+  const buildingItems = { bar: shared(), pool: shared(), garden: shared() } satisfies Partial<Record<ItemId, THREE.Group>>
+  // The juice bar stands at the right side of the plaza: a counter, bottles behind it and three stools.
+  const BAR_X = STRIP_X0 + STRIP_W - 0.8
+  piece(buildingItems.bar, 0.6, 1, 2.4, paintOf(0x6b4a34), BAR_X, 0, SOFA_Z - 1.2)
+  piece(buildingItems.bar, 0.7, 0.06, 2.5, paintOf(0xe9e4da), BAR_X, 1, SOFA_Z - 1.2)
+  ;[0xff5a6a, 0xf2c94c, 0x4be08a, 0x4f8fd9, 0xd06fa8].forEach((color, index) =>
+    piece(buildingItems.bar, 0.12, 0.3, 0.12, basic(color), BAR_X + 0.15, 1.06, SOFA_Z - 2.1 + index * 0.45),
+  )
+  for (const dz of [-0.8, 0, 0.8]) {
+    piece(buildingItems.bar, 0.08, 0.6, 0.08, paintOf(0x4a5261), BAR_X - 0.75, 0, SOFA_Z - 1.2 + dz)
+    piece(buildingItems.bar, 0.36, 0.08, 0.36, paintOf(0xd9644f), BAR_X - 0.75, 0.6, SOFA_Z - 1.2 + dz)
+  }
+  // The pool table and the garden stand in the strip between the first two rooms, right of the walking lane.
+  const MID_X = STRIP_X0 + STRIP_W / 2 + 1
+  for (const dx of [-0.55, 0.55]) for (const dz of [-1, 1]) piece(buildingItems.pool, 0.14, 0.7, 0.14, wood, MID_X + dx, 0, 2.5 + dz)
+  piece(buildingItems.pool, 1.5, 0.18, 2.6, wood, MID_X, 0.7, 2.5)
+  piece(buildingItems.pool, 1.26, 0.02, 2.36, paintOf(0x2f8f5b), MID_X, 0.88, 2.5)
+  ;[0xffffff, 0xff5a6a, 0xf2c94c, 0x4f8fd9, 0x262a33].forEach((color, index) => {
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), paintOf(color))
+    ball.position.set(MID_X - 0.3 + ((index * 37) % 7) * 0.1, HALL_FLOOR_Y + 0.95, 1.7 + index * 0.4)
+    buildingItems.pool.add(ball)
+  })
+  piece(buildingItems.garden, 3, 0.25, 2.4, wood, MID_X, 0, -2.5)
+  piece(buildingItems.garden, 2.8, 0.05, 2.2, paintOf(0x5c9a58), MID_X, 0.25, -2.5)
+  ;[[-0.9, -0.6, 1.5], [0.8, -0.3, 1.9], [-0.1, 0.6, 1.3]].forEach(([dx, dz, height]) => {
+    piece(buildingItems.garden, 0.14, height * 0.45, 0.14, wood, MID_X + dx, 0.3, -2.5 + dz)
+    const crown = new THREE.Mesh(new THREE.ConeGeometry(0.5, height, 6), paintOf(0x3f8f4f))
+    crown.position.set(MID_X + dx, HALL_FLOOR_Y + 0.3 + height * 0.45 + height / 2, -2.5 + dz)
+    crown.castShadow = true
+    buildingItems.garden.add(crown)
+  })
+  piece(buildingItems.garden, 0.4, 0.4, 1.4, paintOf(0xb89a72), MID_X - 2.1, 0, -2.5) // a bench next to the garden
+
   /** Sizes the building for the number of room rows in use. */
   function layoutBuilding(rows: number) {
     const minX = MIN_X
@@ -282,6 +333,7 @@ export async function createOfficeScene(
   }
 
   function sync(state: OfficeState, bought: Record<string, ItemId[]>) {
+    for (const [id, part] of Object.entries(buildingItems)) part.visible = !!bought[BUILDING]?.includes(id as ItemId)
     for (const key of [...rooms.keys()]) {
       if (key !== EMPTY && !state[key]) removeRoom(key)
     }
@@ -339,7 +391,7 @@ export async function createOfficeScene(
     renderer.setSize(w, h)
     labels.setSize(w, h)
     const aspect = w / h
-    const halfH = Math.max(7.4, 11 / aspect) // at zoom 1 one whole room is in view, with some of the hall around it
+    const halfH = Math.max(7.4, 11 / aspect) * (GRID_H / 10) // at zoom 1 one whole room is in view, with some of the hall around it
     Object.assign(camera, { left: -halfH * aspect, right: halfH * aspect, top: halfH, bottom: -halfH })
     camera.updateProjectionMatrix()
   }

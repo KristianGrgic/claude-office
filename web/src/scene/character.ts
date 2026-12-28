@@ -33,6 +33,8 @@ export interface Character {
   say(text: string | null): void
   /** Shows or hides a sheet of paper in the character's hand. */
   carry(on: boolean): void
+  /** Puts a hat on the character: a cap in the role's colour, or a crown. Null = no hat. */
+  wear(hat: Hat): void
   /** A short name tag shows the role only, without the model. */
   shortTag(on: boolean): void
   /** Sits on the chair at a cell. With sofaFace: sits relaxed on a sofa seat and faces that direction. */
@@ -57,9 +59,13 @@ function bubbleText(agent: AgentState): string {
 /** An arm movement on top of the animation: waving for attention, or typing at the desk. */
 type Gesture = 'wave' | 'type' | null
 
+export type Hat = 'cap' | 'crown' | null
+
 /** The look of a character: how high it sits, and how it animates. */
 interface Body {
   object: THREE.Object3D
+  /** Where a hat goes: the part that carries it, the height of the top of the head there, and the size of the head. */
+  head: { parent: THREE.Object3D; y: number; z: number; size: number }
   /** Where the character's origin is while it sits: height above the floor, and distance forward from the seat center. */
   seatedY: number
   seatedZ: number
@@ -82,6 +88,7 @@ function placeholderBody(): Body {
   object.add(body, head)
   return {
     object,
+    head: { parent: object, y: 1.3, z: 0, size: 0.9 },
     seatedY: 0.28,
     seatedZ: 0,
     setColor: (color) => material.color.setHex(color),
@@ -100,6 +107,8 @@ function modelBody(models: Models, name: CharacterName): Body {
   let currentPose = ''
   return {
     object,
+    // The head bone moves with every animation. The numbers are in the model's own units.
+    head: { parent: object.getObjectByName('head') ?? object, y: 0.33, z: -0.03, size: 1 },
     // The sit animation puts the hips just above the origin. The seat top is at 0.59, the backrest behind.
     seatedY: 0.54,
     seatedZ: 0.1,
@@ -156,6 +165,9 @@ export function createCharacter(isBoss: boolean, models: Models | null, onClick:
 
   let body: Body | undefined
   let bodyModel: CharacterName | undefined
+  let hat: Hat = null
+  let hatColor = 0
+  let hatObject: THREE.Object3D | undefined
   let working = false
   let waiting = false
   let seated = false
@@ -179,9 +191,36 @@ export function createCharacter(isBoss: boolean, models: Models | null, onClick:
       body = models ? modelBody(models, look.model) : placeholderBody()
       bodyModel = look.model
       group.add(body.object)
+      hatColor = -1 // the hat sat on the old body
     }
     body.setColor(look.color)
+    if (look.color !== hatColor) {
+      hatColor = look.color
+      dress()
+    }
     tag.style.borderBottom = `2px solid #${look.color.toString(16).padStart(6, '0')}`
+  }
+  /** Builds the hat anew: for another hat, another role colour or another body. */
+  function dress() {
+    hatObject?.removeFromParent()
+    hatObject = undefined
+    if (!hat || !body) return
+    const { parent, y, z, size } = body.head
+    const part = (geometry: THREE.BufferGeometry, color: number, dy: number, dz: number) => {
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color, flatShading: true }))
+      mesh.position.set(0, dy, dz)
+      mesh.castShadow = true
+      return mesh
+    }
+    hatObject = new THREE.Group()
+    if (hat === 'crown') {
+      hatObject.add(part(new THREE.CylinderGeometry(0.2, 0.15, 0.16, 6), 0xe6b422, 0.08, 0))
+    } else {
+      hatObject.add(part(new THREE.BoxGeometry(0.48, 0.1, 0.37), hatColor, 0.05, 0), part(new THREE.BoxGeometry(0.34, 0.03, 0.16), hatColor, 0.015, 0.26))
+    }
+    hatObject.position.set(0, y, z)
+    hatObject.scale.setScalar(size)
+    parent.add(hatObject)
   }
   setLook(isBoss ? BOSS : DEFAULT)
 
@@ -234,6 +273,11 @@ export function createCharacter(isBoss: boolean, models: Models | null, onClick:
     },
     carry(on) {
       paper.visible = on
+    },
+    wear(next) {
+      if (next === hat) return
+      hat = next
+      dress()
     },
     shortTag(on) {
       short = on

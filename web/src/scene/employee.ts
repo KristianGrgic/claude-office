@@ -29,6 +29,8 @@ export interface RoomLife {
   onReport(): void
   /** Gives a place at the meeting table when other workers started at the same time. Call leave when done. */
   joinMeeting(): { cell: Cell; face: number; leave(): void } | null
+  /** Where the worker at a desk takes its break when the room has a place for it. Null = in the lounge. */
+  breakPlace(desk: number): Station | null
 }
 
 const REPORT_SECONDS = 2.2
@@ -155,7 +157,7 @@ export function createEmployee(
     if (!last || ['enter', 'out', 'report', 'leave'].includes(phase)) return
     const working = last.status === 'working'
     // Between two tools the worker stays where it is. Waiting: back to the desk.
-    const wanted: Place = !working ? 'desk' : last.tool ? placeFor(last.tool) : resting ? 'coffee' : place
+    const wanted: Place = !working ? 'desk' : last.tool ? placeFor(last.tool) : resting ? (room.breakPlace(desk) ?? 'coffee') : place
     if (wanted !== place) go(wanted)
     else if (phase === 'sit' || phase === 'work') phase = working ? 'work' : 'sit'
   }

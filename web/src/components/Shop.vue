@@ -1,33 +1,44 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { sessionName } from '../../../shared/state.ts'
 import { formatTokens } from '../format.ts'
-import { ITEMS, bought, earned, shopOpen, spent, toggleItem } from '../shop.ts'
+import { BUILDING, GROUPS, ITEMS, bought, earned, earnedByAll, shopOpen, spent, toggleItem, type Group } from '../shop.ts'
 import { office, selectedId } from '../store.ts'
 
+const group = ref<Group>('Items')
 const session = computed(() => (selectedId.value ? office[selectedId.value] : undefined))
-const owned = computed(() => (session.value ? (bought[session.value.sessionId] ?? []) : []))
-const money = computed(() => earned(session.value) - spent(owned.value))
+// The building has one purse for all sessions. Every other group belongs to the selected session.
+const owner = computed(() => (group.value === 'Building' ? BUILDING : session.value?.sessionId))
+const owned = computed(() => (owner.value ? (bought[owner.value] ?? []) : []))
+const total = computed(() => (group.value === 'Building' ? earnedByAll() : earned(session.value)))
+const money = computed(() => total.value - spent(owned.value))
+const count = (name: Group) => ITEMS.filter((item) => item.group === name).length
 </script>
 
 <template>
   <aside v-if="shopOpen" class="shop">
     <button class="close" @click="shopOpen = false">×</button>
     <h2>Shop</h2>
-    <p v-if="!session">Pick a session first.</p>
+    <p class="for">{{ group === 'Building' ? 'The whole building' : session ? sessionName(session) : 'No session' }}</p>
+    <nav>
+      <button v-for="name in GROUPS" :key="name" :class="{ on: name === group }" @click="group = name">
+        {{ name }} <small>{{ count(name) }}</small>
+      </button>
+    </nav>
+    <p v-if="!owner">Pick a session first.</p>
     <template v-else>
-      <p class="for">{{ sessionName(session) }}</p>
-      <p class="money"><b>{{ formatTokens(Math.max(0, money)) }}</b> tokens to spend, of {{ formatTokens(earned(session)) }} used</p>
+      <p class="money">
+        <b>{{ formatTokens(Math.max(0, money)) }}</b> tokens to spend, of {{ formatTokens(total) }}
+        {{ group === 'Building' ? 'used by all sessions' : 'used' }}
+      </p>
       <ul>
-        <li v-for="item in ITEMS" :key="item.id" :class="{ owned: owned.includes(item.id) }">
+        <li v-for="item in ITEMS.filter((item) => item.group === group)" :key="item.id" :class="{ owned: owned.includes(item.id) }">
           <div>
             <b>{{ item.name }}</b>
             <small>{{ item.about }}</small>
           </div>
-          <button v-if="owned.includes(item.id)" @click="toggleItem(session.sessionId, item.id)">Return</button>
-          <button v-else :disabled="item.price > money" @click="toggleItem(session.sessionId, item.id)">
-            {{ formatTokens(item.price) }}
-          </button>
+          <button v-if="owned.includes(item.id)" @click="toggleItem(owner, item.id)">Return</button>
+          <button v-else :disabled="item.price > money" @click="toggleItem(owner, item.id)">{{ formatTokens(item.price) }}</button>
         </li>
       </ul>
     </template>
@@ -39,7 +50,9 @@ const money = computed(() => earned(session.value) - spent(owned.value))
   position: fixed;
   left: 16px;
   bottom: 56px;
-  width: 280px;
+  width: 320px;
+  max-height: calc(100vh - 190px);
+  overflow-y: auto;
   box-sizing: border-box;
   padding: 16px;
   border-radius: 12px;
@@ -51,6 +64,9 @@ const money = computed(() => earned(session.value) - spent(owned.value))
 .shop h2 { margin: 0 0 4px; font-size: 16px; }
 .shop p { margin: 0; }
 .shop .for { color: #8a8f99; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shop nav { gap: 4px; }
+.shop nav button { font-size: 11px; padding: 3px 8px; }
+.shop nav button.on { border-color: #f0c040; color: #f0c040; }
 .shop .money { margin: 10px 0 6px; color: #8a8f99; }
 .shop .money b { color: #f0c040; font-size: 16px; }
 .shop ul { margin: 0; padding: 0; list-style: none; }
